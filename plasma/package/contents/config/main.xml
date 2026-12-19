@@ -177,6 +177,10 @@
       <label>Clock12h</label>
       <default>false</default>
     </entry>
+    <entry name="ClockSeconds" type="Bool">
+      <label>ClockSeconds</label>
+      <default>false</default>
+    </entry>
     <entry name="Units" type="Int">
       <label>Units of sizes: 0 as Plasma is set up, 1 IEC, 2 JEDEC, 3 metric.</label>
       <default>0</default>

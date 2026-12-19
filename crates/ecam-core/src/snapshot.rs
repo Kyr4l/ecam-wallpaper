@@ -39,6 +39,8 @@ pub struct Snapshot {
     pub failed_units: Vec<String>,
     pub uptime_min: u32,
     pub clock: (u8, u8),
+    /// Only for a screen that shows them: it is drawn anew every second.
+    pub seconds: Option<u8>,
     /// Day of the week from Sunday, day of the month, month from 0.
     pub date: (u8, u8, u8),
     /// A tunnel interface is up.

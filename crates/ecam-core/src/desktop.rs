@@ -899,13 +899,19 @@ impl Scene {
             }
             4 => {
                 let (h, m) = s.clock;
+                let seconds = s.seconds.filter(|_| cfg.clock_seconds);
                 if cfg.clock_12h {
-                    let text = format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" });
-                    self.label(Mid, mid, y, 27.0, green, &text);
+                    let seconds = seconds.map_or(String::new(), |s| format!(":{s:02}"));
+                    let text = format!("{}:{m:02}{seconds} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" });
+                    self.label(Mid, mid, y, if seconds.is_empty() { 27.0 } else { 23.0 }, green, &text);
                 } else {
+                    let mid = mid - if seconds.is_some() { 17.0 } else { 0.0 };
                     self.label(Right, mid - 16.0, y, 27.0, green, &format!("{h:02}"));
                     self.label(Mid, mid, y, 18.0, self.pal.cyan, "H");
                     self.label(Left, mid + 16.0, y, 23.0, green, &format!("{m:02}"));
+                    if let Some(s) = seconds {
+                        self.label(Left, mid + 54.0, y, 18.0, green, &format!("{s:02}"));
+                    }
                 }
             }
             5 => {
@@ -1478,6 +1484,7 @@ mod tests {
                 status2: (i + 4) % 9,
                 status3: (i + 6) % 9,
                 clock_12h: i % 2 == 0,
+                clock_seconds: i % 3 != 0,
                 units: i % 4,
                 theme: i % 5,
                 line_width: [100, 250, 50][i as usize / 4 % 3],

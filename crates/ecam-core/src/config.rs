@@ -128,6 +128,7 @@ config! {
     Status2 status2: i32 = 4;
     Status3 status3: i32 = 6;
     Clock12h clock_12h: bool = false;
+    ClockSeconds clock_seconds: bool = false;
     /// 0 as Plasma is set up, 1 IEC, 2 JEDEC, 3 metric; see `sizes`.
     Units units: i32 = 0;
     /// Names as shown, separated by commas.

@@ -63,6 +63,7 @@ ColumnLayout {
     property alias cfg_Status2: status2.currentIndex
     property alias cfg_Status3: status3.currentIndex
     property alias cfg_Clock12h: clock12h.checked
+    property alias cfg_ClockSeconds: clockSeconds.checked
     property alias cfg_HiddenDisks: hiddenDisks.text
     property alias cfg_Units: units.value
     property alias cfg_LockStyle: lockStyle.value
@@ -551,6 +552,10 @@ ColumnLayout {
             QQC2.CheckBox {
                 id: clock12h
                 text: "12-hour clock"
+            }
+            QQC2.CheckBox {
+                id: clockSeconds
+                text: "Show seconds in clock"
             }
             Item {
                 Kirigami.FormData.label: "Disks"

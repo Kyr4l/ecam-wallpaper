@@ -294,6 +294,21 @@ Item {
             tryCompare(find(lock, "VIRTUAL KEYBOARD"), "visible", Keyboards.KWinVirtualKeyboard.available);
         }
 
+        function test_seconds_are_optional_data() {
+            return [{ tag: "without", on: false, parts: 3 }, { tag: "with", on: true, parts: 5 }];
+        }
+
+        function test_seconds_are_optional(data) {
+            wallpaper.configuration = { LockStyle: 0, LockSpeed: 60, Theme: 0, Clock12h: true, ClockSeconds: data.on };
+            const clock = item => item.parts ? item : Array.from(item.children).map(clock).find(Boolean);
+            const parts = () => clock(lock).parts;
+            compare(parts().length, data.parts);
+            if (data.on) {
+                const before = parts()[4];
+                tryVerify(() => parts()[4] !== before, 2500, "it ticks");
+            }
+        }
+
         function test_no_media_keys_without_a_player() {
             lock.wake();
             settled();

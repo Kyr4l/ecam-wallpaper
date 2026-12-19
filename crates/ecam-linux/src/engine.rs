@@ -2,12 +2,12 @@
 //! something it would draw has changed. One engine serves all screens, each
 //! with its own settings; the machine is only read once.
 
-use crate::sampler::Sampler;
+use crate::sampler::{Sampler, local_time};
 use ecam_core::demo::{self, Demo};
 use ecam_core::{Alert, Config, Monitor, Notices, Page, Profile, Role, Scene, Snapshot, View, roles};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How often the picture moves against burn-in, in seconds.
 const SHIFT: u64 = 120;
@@ -44,8 +44,9 @@ struct Screen {
 
 impl Screen {
     /// Takes over a reading; returns whether anything looks different now.
-    /// `again` means that the reading is the same as last time.
-    fn update(&mut self, reading: Option<&Snapshot>, again: bool, age: u64) -> bool {
+    /// `again` means that the reading is the same as last time, and `ticks` that
+    /// the seconds matter, see `Shared::ticks`.
+    fn update(&mut self, reading: Option<&Snapshot>, again: bool, ticks: bool, age: u64) -> bool {
         let c = &self.config;
         let demo = match c.demo {
             1 => Some(Demo::Normal),
@@ -57,6 +58,7 @@ impl Screen {
             (self.monitor, self.demo) = (Monitor::default(), demo);
         }
         let Some(mut snapshot) = demo.map(demo::snapshot).or_else(|| reading.cloned()) else { return false };
+        snapshot.seconds = snapshot.seconds.filter(|_| ticks);
         snapshot.disks.retain(|d| !c.hides_disk(&d.name));
         if again {
             self.monitor.again();
@@ -124,6 +126,8 @@ struct Wanted {
     gpu_readings: bool,
     /// Pages turn, even in a demo.
     turning: bool,
+    /// The time is shown with seconds.
+    seconds: bool,
 }
 
 impl Shared {
@@ -150,6 +154,12 @@ impl Shared {
         Config { units: if c.units == 0 { self.facts.units } else { c.units }, ..c }
     }
 
+    /// Whether a screen shows the time with seconds.
+    fn ticks(&self, me: &Screen) -> bool {
+        let c = &me.config;
+        c.clock_seconds && c.show_status && [c.status1, c.status2, c.status3].contains(&4) && self.role(me).displays != 1
+    }
+
     fn wanted(&self) -> Wanted {
         let mut w = Wanted::default();
         for s in self.screens.iter().filter(|s| s.running) {
@@ -159,6 +169,7 @@ impl Shared {
             w.cores |= real && s.shows_cores(self.role(s));
             w.gpu_readings |= real && s.config.gpu_readings && !s.preview;
             w.turning |= s.config.cycle_pages > 0;
+            w.seconds |= real && self.ticks(s);
         }
         w
     }
@@ -365,22 +376,33 @@ fn run(inner: &Inner, changed: impl Fn()) {
                 reading = Some(sampler.sample(wanted.cores));
                 read_for = wanted;
             }
-            if due || woken || fresh {
+            if due || woken || fresh || wanted.seconds {
                 let complete = reading.as_ref().map(|r| {
                     let mut r = r.clone();
                     facts.add_to(&mut r);
+                    let (clock, date, second) = local_time();
+                    (r.clock, r.date, r.seconds) = (clock, date, Some(second));
                     r
                 });
                 let age = start.elapsed().as_secs();
                 let mut s = inner.lock();
                 // Covered screens keep up, so that they are right at once later.
                 let mut news = false;
-                for screen in &mut s.screens {
-                    news |= screen.update(complete.as_ref(), !fresh, age) && screen.running;
+                let ticks: Vec<_> = s.screens.iter().map(|screen| s.ticks(screen)).collect();
+                for (screen, ticks) in s.screens.iter_mut().zip(ticks) {
+                    news |= screen.update(complete.as_ref(), !fresh, ticks, age) && screen.running;
                 }
                 if due || fresh {
                     let usual = s.period(complete.as_ref().is_some_and(Snapshot::on_battery));
-                    next = now + if fresh && read_at.is_none() { SOON } else { usual };
+                    next = now
+                        + if fresh && read_at.is_none() {
+                            SOON
+                        } else if wanted.seconds {
+                            // Together with a tick, to draw only once.
+                            usual.saturating_sub(Duration::from_secs(1)) + to_next_second()
+                        } else {
+                            usual
+                        };
                 }
                 drop(s);
                 if news {
@@ -393,7 +415,9 @@ fn run(inner: &Inner, changed: impl Fn()) {
         }
         // Demos stand still, unless their pages turn.
         let timeout = if wanted.running && (wanted.real || wanted.turning) {
-            next.saturating_duration_since(Instant::now()).as_millis() as i32 + 1
+            let left = next.saturating_duration_since(Instant::now());
+            let left = if wanted.seconds { left.min(to_next_second()) } else { left };
+            left.as_millis() as i32 + 1
         } else {
             -1
         };
@@ -406,6 +430,11 @@ fn run(inner: &Inner, changed: impl Fn()) {
         // SAFETY: opened above and not used again.
         unsafe { libc::close(uevents) };
     }
+}
+
+fn to_next_second() -> Duration {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    Duration::from_secs(1) - Duration::from_nanos(now.subsec_nanos().into())
 }
 
 fn period(c: &Config, on_battery: bool) -> Duration {
@@ -472,14 +501,35 @@ mod tests {
         let mut reading = demo::snapshot(Demo::Normal);
         reading.disks[0].percent = 85.0;
         let (mut strict, mut other) = (screen(Config { storage_high: 80, ..Config::default() }), screen(Config::default()));
-        assert!(strict.update(Some(&reading), false, 0) && other.update(Some(&reading), false, 0));
+        assert!(strict.update(Some(&reading), false, false, 0) && other.update(Some(&reading), false, false, 0));
         assert_eq!((strict.alerts.len(), other.alerts.len()), (1, 0));
-        assert!(!other.update(Some(&reading), false, 0), "nothing new");
+        assert!(!other.update(Some(&reading), false, false, 0), "nothing new");
         other.config = Config { demo: 3, hidden_disks: "ROOT".into(), ..Config::default() };
-        assert!(other.update(Some(&reading), true, 0));
+        assert!(other.update(Some(&reading), true, false, 0));
         assert!(other.alerts.iter().any(|a| a.message == "OVERHEAT"), "a demo needs no confirmation");
         assert_eq!(other.snapshot.unwrap().disks.len(), 1);
         assert_eq!(strict.snapshot.unwrap().disks.len(), 2);
+    }
+
+    #[test]
+    fn only_a_clock_with_seconds_ticks() {
+        let mut s = Shared { screens: vec![at(1, 0, false), at(2, 1920, false)], ..Shared::default() };
+        assert!(!s.wanted().seconds);
+        for screen in &mut s.screens {
+            screen.config.clock_seconds = true;
+        }
+        assert!(s.wanted().seconds);
+        assert_eq!([0, 1].map(|i| s.ticks(&s.screens[i])), [false, true], "the first one has no clock");
+        s.screens[1].running = false;
+        assert!(!s.wanted().seconds, "nobody sees it");
+        (s.screens[1].running, s.screens[1].config.status2) = (true, 5);
+        assert!(!s.wanted().seconds);
+
+        let mut reading = demo::snapshot(Demo::Normal);
+        let (mut with, mut without) = (screen(Config::default()), screen(Config::default()));
+        assert!(with.update(Some(&reading), false, true, 0) && without.update(Some(&reading), false, false, 0));
+        reading.seconds = Some(57);
+        assert!(with.update(Some(&reading), true, true, 1) && !without.update(Some(&reading), true, false, 1));
     }
 
     #[test]

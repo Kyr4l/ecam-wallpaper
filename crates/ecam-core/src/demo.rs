@@ -59,6 +59,7 @@ pub fn snapshot(kind: Demo) -> Snapshot {
         profile: Some(Profile::Balanced),
         uptime_min: 3,
         clock: (21, 34),
+        seconds: Some(56),
         date: (5, 18, 11),
         vpn: true,
         notices: Notices { messages: 2, mail: 5, other: 1, do_not_disturb: false },

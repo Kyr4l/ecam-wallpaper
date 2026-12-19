@@ -400,12 +400,15 @@ Item {
 
         PlasmaClock.Clock {
             id: now
+            trackSeconds: time.seconds && time.visible
         }
 
         Item {
             id: time
 
-            readonly property string format: root.ecam?.configuration.Clock12h ? "h:mm AP" : Qt.locale().timeFormat(Locale.ShortFormat)
+            readonly property bool seconds: root.ecam?.configuration.ClockSeconds ?? false
+            readonly property string minutes: root.ecam?.configuration.Clock12h ? "h:mm AP" : Qt.locale().timeFormat(Locale.ShortFormat)
+            readonly property string format: seconds ? minutes.replace("mm", "mm:ss") : minutes
             readonly property var parts: Qt.formatTime(now.dateTime, format).toUpperCase().split(/(:)/)
 
             width: parent.width

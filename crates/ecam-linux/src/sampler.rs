@@ -308,7 +308,7 @@ impl Sampler {
             }
             self.net_bytes = (!self.nets.is_empty()).then_some(bytes);
         }
-        (now.clock, now.date) = local_time();
+        (now.clock, now.date, _) = local_time();
     }
 
     fn slow(&mut self) {
@@ -518,13 +518,13 @@ fn disk(name: &str, path: &CString) -> Option<Disk> {
 type Clock = (u8, u8);
 type Date = (u8, u8, u8);
 
-fn local_time() -> (Clock, Date) {
+pub(crate) fn local_time() -> (Clock, Date, u8) {
     // SAFETY: both calls only write to the locals passed in.
     unsafe {
         let t = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
-        ((tm.tm_hour as u8, tm.tm_min as u8), (tm.tm_wday as u8, tm.tm_mday as u8, tm.tm_mon as u8))
+        ((tm.tm_hour as u8, tm.tm_min as u8), (tm.tm_wday as u8, tm.tm_mday as u8, tm.tm_mon as u8), tm.tm_sec as u8)
     }
 }
 
