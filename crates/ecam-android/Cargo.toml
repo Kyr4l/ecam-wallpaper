@@ -1,0 +1,12 @@
+[package]
+name = "ecam-android"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "ecam"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ecam-core = { path = "../ecam-core" }
+jni-sys = "0.3"

@@ -1,0 +1,15 @@
+# Build output
+/target
+/build
+
+# Signing keys
+*.jks
+*.keystore
+
+# Local settings and editor files
+.env
+.claude/settings.local.json
+.idea/
+.vscode/
+*.swp
+.directory

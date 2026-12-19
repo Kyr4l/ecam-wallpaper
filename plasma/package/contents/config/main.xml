@@ -1,0 +1,357 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Keep names and defaults in step with crates/ecam-core/src/config.rs; a test compares them. -->
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="Displays" type="Int">
+      <label>Displays: 0 both, 1 engines and messages only, 2 system pages only.</label>
+      <default>0</default>
+    </entry>
+    <entry name="Arrangement" type="Int">
+      <label>Arrangement: 0 whichever is larger, 1 side by side, 2 stacked.</label>
+      <default>0</default>
+    </entry>
+    <entry name="SwapDisplays" type="Bool">
+      <label>Swap displays</label>
+      <default>false</default>
+    </entry>
+    <entry name="Size" type="Int">
+      <label>Size</label>
+      <default>100</default>
+    </entry>
+    <entry name="ComponentSize" type="Int">
+      <label>Percent of the largest size at which everything has room. The layout follows.</label>
+      <default>100</default>
+    </entry>
+    <entry name="PositionX" type="Int">
+      <label>Position x</label>
+      <default>50</default>
+    </entry>
+    <entry name="PositionY" type="Int">
+      <label>Position y</label>
+      <default>50</default>
+    </entry>
+    <entry name="Gap" type="Int">
+      <label>Gap</label>
+      <default>24</default>
+    </entry>
+    <entry name="MarginTop" type="Int">
+      <label>Margin top</label>
+      <default>28</default>
+    </entry>
+    <entry name="BottomMargin" type="Int">
+      <label>Bottom margin</label>
+      <default>64</default>
+    </entry>
+    <entry name="MarginLeft" type="Int">
+      <label>Margin left</label>
+      <default>28</default>
+    </entry>
+    <entry name="MarginRight" type="Int">
+      <label>Margin right</label>
+      <default>28</default>
+    </entry>
+    <entry name="Engine1" type="Int">
+      <label>Engine1: 0 nothing, 1 CPU, 2 to 4 the first to third GPU, 5 to 8 a fan. Discrete GPUs come first.</label>
+      <default>1</default>
+    </entry>
+    <entry name="Engine2" type="Int">
+      <label>Engine2</label>
+      <default>2</default>
+    </entry>
+    <entry name="Engine3" type="Int">
+      <label>Engine3: what does not exist is left out.</label>
+      <default>3</default>
+    </entry>
+    <entry name="Engine4" type="Int">
+      <label>Engine4</label>
+      <default>0</default>
+    </entry>
+    <entry name="Engine5" type="Int">
+      <label>Engine5</label>
+      <default>0</default>
+    </entry>
+    <entry name="ShowFans" type="Bool">
+      <label>Show fans</label>
+      <default>true</default>
+    </entry>
+    <entry name="ShowClocks" type="Bool">
+      <label>Show clocks</label>
+      <default>true</default>
+    </entry>
+    <entry name="ShowProfile" type="Bool">
+      <label>Show profile</label>
+      <default>true</default>
+    </entry>
+    <entry name="Resource1" type="Int">
+      <label>Resource1: 0 nothing, 1 memory, 2 swap, 3 battery, 4 first disk, 5 second disk, 6 CPU, 7 first GPU, 8 second GPU, 9 zram.</label>
+      <default>1</default>
+    </entry>
+    <entry name="Resource2" type="Int">
+      <label>Resource2</label>
+      <default>2</default>
+    </entry>
+    <entry name="Resource3" type="Int">
+      <label>Resource3</label>
+      <default>3</default>
+    </entry>
+    <entry name="ShowActions" type="Bool">
+      <label>Show actions</label>
+      <default>true</default>
+    </entry>
+    <entry name="MemoPower" type="Bool">
+      <label>Memo power</label>
+      <default>true</default>
+    </entry>
+    <entry name="MemoGpu" type="Bool">
+      <label>Memo gpu</label>
+      <default>true</default>
+    </entry>
+    <entry name="MemoNetwork" type="Bool">
+      <label>Memo network</label>
+      <default>true</default>
+    </entry>
+    <entry name="MemoVpn" type="Bool">
+      <label>Memo vpn</label>
+      <default>true</default>
+    </entry>
+    <entry name="MemoBluetooth" type="Bool">
+      <label>Memo bluetooth</label>
+      <default>true</default>
+    </entry>
+    <entry name="MemoMessages" type="Bool">
+      <label>Memo messages</label>
+      <default>true</default>
+    </entry>
+    <entry name="MemoMail" type="Bool">
+      <label>Memo mail</label>
+      <default>true</default>
+    </entry>
+    <entry name="MemoOther" type="Bool">
+      <label>Memo other</label>
+      <default>false</default>
+    </entry>
+    <entry name="MemoQuiet" type="Bool">
+      <label>Memo quiet</label>
+      <default>true</default>
+    </entry>
+    <entry name="Page" type="Int">
+      <label>Page: 0 an overview of everything, 1 system, 2 electrical, 3 CPU, 4 storage.</label>
+      <default>0</default>
+    </entry>
+    <entry name="AlertPages" type="Bool">
+      <label>Alert pages</label>
+      <default>true</default>
+    </entry>
+    <entry name="CyclePages" type="Int">
+      <label>Cycle pages: Seconds per page, 0 to stay on one.</label>
+      <default>0</default>
+    </entry>
+    <entry name="ShowStatusBar" type="Bool">
+      <label>Show status bar</label>
+      <default>true</default>
+    </entry>
+    <entry name="Status1" type="Int">
+      <label>Status1: 0 nothing, 1 NVMe, 2 CPU, 3 chipset temperature, 4 clock, 5 date, 6 uptime, 7 battery, 8 GPU temperature.</label>
+      <default>1</default>
+    </entry>
+    <entry name="Status2" type="Int">
+      <label>Status2</label>
+      <default>4</default>
+    </entry>
+    <entry name="Status3" type="Int">
+      <label>Status3</label>
+      <default>6</default>
+    </entry>
+    <entry name="Clock12h" type="Bool">
+      <label>Clock12h</label>
+      <default>false</default>
+    </entry>
+    <entry name="DecimalUnits" type="Bool">
+      <label>Decimal units: GB of a thousand million bytes instead of GiB.</label>
+      <default>false</default>
+    </entry>
+    <entry name="HiddenDisks" type="String">
+      <label>Hidden disks: Names as shown, separated by commas.</label>
+      <default></default>
+    </entry>
+    <entry name="Theme" type="Int">
+      <label>Theme: 0 ECAM, 1 CRT, 2 ICE, 3 NIGHT, 4 the colours below.</label>
+      <default>0</default>
+    </entry>
+    <entry name="Background" type="Int">
+      <label>Background: 0 all black, 1 ECAM grey around the displays, 2 the colours below.</label>
+      <default>0</default>
+    </entry>
+    <entry name="ColorText" type="Color">
+      <label>Color text</label>
+      <default>#f1f4f5</default>
+    </entry>
+    <entry name="ColorLines" type="Color">
+      <label>Color lines</label>
+      <default>#c9d1d6</default>
+    </entry>
+    <entry name="ColorNormal" type="Color">
+      <label>Color normal</label>
+      <default>#2fe35b</default>
+    </entry>
+    <entry name="ColorUnits" type="Color">
+      <label>Color units</label>
+      <default>#3fd8f5</default>
+    </entry>
+    <entry name="ColorCaution" type="Color">
+      <label>Color caution</label>
+      <default>#ff9d26</default>
+    </entry>
+    <entry name="ColorWarning" type="Color">
+      <label>Color warning</label>
+      <default>#ff4136</default>
+    </entry>
+    <entry name="ColorBackground" type="Color">
+      <label>Color background</label>
+      <default>#12181c</default>
+    </entry>
+    <entry name="ColorPanel" type="Color">
+      <label>Color panel</label>
+      <default>#020405</default>
+    </entry>
+    <entry name="Brightness" type="Int">
+      <label>Brightness</label>
+      <default>100</default>
+    </entry>
+    <entry name="LineWidth" type="Int">
+      <label>Line width</label>
+      <default>100</default>
+    </entry>
+    <entry name="PanelOpacity" type="Int">
+      <label>Panel opacity</label>
+      <default>100</default>
+    </entry>
+    <entry name="PanelBorder" type="Bool">
+      <label>Panel border</label>
+      <default>false</default>
+    </entry>
+    <entry name="BackgroundImage" type="String">
+      <label>Background image: Drawn by the front end; here it only means "leave the background out".</label>
+      <default></default>
+    </entry>
+    <entry name="ShiftPixels" type="Bool">
+      <label>Shift pixels</label>
+      <default>false</default>
+    </entry>
+    <entry name="NightDim" type="Bool">
+      <label>Night dim</label>
+      <default>false</default>
+    </entry>
+    <entry name="NightFrom" type="Int">
+      <label>Night from</label>
+      <default>22</default>
+    </entry>
+    <entry name="NightTo" type="Int">
+      <label>Night to</label>
+      <default>7</default>
+    </entry>
+    <entry name="NightBrightness" type="Int">
+      <label>Night brightness</label>
+      <default>60</default>
+    </entry>
+    <entry name="AlertCpu" type="Bool">
+      <label>Alert cpu</label>
+      <default>true</default>
+    </entry>
+    <entry name="AlertGpu" type="Bool">
+      <label>Alert gpu</label>
+      <default>true</default>
+    </entry>
+    <entry name="AlertFans" type="Bool">
+      <label>Alert fans</label>
+      <default>true</default>
+    </entry>
+    <entry name="AlertBattery" type="Bool">
+      <label>Alert battery</label>
+      <default>true</default>
+    </entry>
+    <entry name="AlertMemory" type="Bool">
+      <label>Alert memory</label>
+      <default>true</default>
+    </entry>
+    <entry name="AlertStorage" type="Bool">
+      <label>Alert storage</label>
+      <default>true</default>
+    </entry>
+    <entry name="AlertServices" type="Bool">
+      <label>Alert services</label>
+      <default>true</default>
+    </entry>
+    <entry name="AlertVpn" type="Bool">
+      <label>Alert vpn</label>
+      <default>true</default>
+    </entry>
+    <entry name="AlertNetwork" type="Bool">
+      <label>Alert network</label>
+      <default>false</default>
+    </entry>
+    <entry name="CpuMargin" type="Int">
+      <label>Cpu margin: Degrees below the CPU's own limit.</label>
+      <default>5</default>
+    </entry>
+    <entry name="GpuHot" type="Int">
+      <label>Gpu hot</label>
+      <default>90</default>
+    </entry>
+    <entry name="NvmeHot" type="Int">
+      <label>Nvme hot</label>
+      <default>80</default>
+    </entry>
+    <entry name="BatteryLow" type="Int">
+      <label>Battery low</label>
+      <default>15</default>
+    </entry>
+    <entry name="BatteryCritical" type="Int">
+      <label>Battery critical</label>
+      <default>5</default>
+    </entry>
+    <entry name="MemoryHigh" type="Int">
+      <label>Memory high</label>
+      <default>90</default>
+    </entry>
+    <entry name="StallHigh" type="Int">
+      <label>Stall high</label>
+      <default>10</default>
+    </entry>
+    <entry name="StorageHigh" type="Int">
+      <label>Storage high</label>
+      <default>90</default>
+    </entry>
+    <entry name="IgnoredUnits" type="String">
+      <label>Ignored units: Unit names separated by commas; `*` at the end matches any rest.</label>
+      <default></default>
+    </entry>
+    <entry name="QuietCautions" type="Bool">
+      <label>Quiet cautions: Keep cautions off the list while Do Not Disturb is on.</label>
+      <default>true</default>
+    </entry>
+    <entry name="Refresh" type="Int">
+      <label>Refresh</label>
+      <default>2</default>
+    </entry>
+    <entry name="RefreshBattery" type="Int">
+      <label>Refresh battery: On battery; 0 for the same as above.</label>
+      <default>0</default>
+    </entry>
+    <entry name="PauseWhenCovered" type="Bool">
+      <label>Pause when covered</label>
+      <default>true</default>
+    </entry>
+    <entry name="GpuReadings" type="Bool">
+      <label>Gpu readings</label>
+      <default>false</default>
+    </entry>
+    <entry name="Demo" type="Int">
+      <label>Demo: 0 the real system, 1 to 3 the demos.</label>
+      <default>0</default>
+    </entry>
+  </group>
+</kcfg>

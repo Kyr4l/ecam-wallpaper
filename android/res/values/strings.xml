@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ECAM</string>
+    <string name="description">Airbus-style system display with cautions and warnings</string>
+    <string name="unread">ECAM unread counts</string>
+</resources>

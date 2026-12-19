@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Description": "Airbus-style system display with cautions and warnings",
+        "Icon": "utilities-system-monitor",
+        "Id": "io.github.kyr4l.ecam",
+        "Name": "ECAM",
+        "Version": "0.1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
