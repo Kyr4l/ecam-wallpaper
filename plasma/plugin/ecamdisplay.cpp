@@ -1,63 +1,80 @@
 #include "ecamdisplay.h"
+#include "ecamtext.h"
 
 #include <QFile>
-#include <QFontDatabase>
+#include <QGuiApplication>
 #include <QQuickWindow>
 #include <QSGGeometryNode>
-#include <QSGTextNode>
 #include <QSGVertexColorMaterial>
+#include <QScreen>
 #include <QStandardPaths>
-#include <QTextLayout>
 
 #include <cstring>
-#include <vector>
 
 static_assert(sizeof(EcamVertex) == sizeof(QSGGeometry::ColoredPoint2D));
 
-static QString fontFamily()
-{
-    static const QString family = [] {
-        const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/ecam/B612Mono-Regular.ttf"));
-        const QStringList families = QFontDatabase::applicationFontFamilies(id);
-        return families.isEmpty() ? QStringLiteral("monospace") : families.constFirst();
-    }();
-    return family;
-}
+// Parts of a picture; see `ecam_build`.
+static constexpr uint32_t s_shapes = 1;
+static constexpr uint32_t s_text = 2;
 
 namespace
 {
-// One piece of text and what it currently shows.
-struct Label {
-    QSGTextNode *node;
-    EcamTextRun run;
-    QByteArray text;
-
-    bool shows(const EcamTextRun &r, QByteArrayView t) const
-    {
-        return run.x == r.x && run.y == r.y && run.size == r.size && std::memcmp(run.rgba, r.rgba, 4) == 0 && text == t;
-    }
-};
-
 struct RootNode : QSGNode {
-    QSGGeometryNode *shapes = nullptr;
-    std::vector<Label> labels;
+    QSGGeometryNode *shapes;
+    EcamText *text;
+
+    RootNode()
+        : shapes(new QSGGeometryNode)
+        , text(new EcamText)
+    {
+        auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0, 0, QSGGeometry::UnsignedShortType);
+        geometry->setDrawingMode(QSGGeometry::DrawTriangles);
+        shapes->setGeometry(geometry);
+        shapes->setMaterial(new QSGVertexColorMaterial);
+        shapes->setFlags(QSGNode::OwnsGeometry | QSGNode::OwnsMaterial);
+        appendChildNode(shapes);
+        appendChildNode(text);
+    }
 };
 }
 
 EcamDisplay::EcamDisplay(QQuickItem *parent)
     : QQuickItem(parent)
     , m_source(EcamSource::instance())
-    , m_scene(ecam_scene_new())
 {
     setFlag(ItemHasContents);
-    connect(m_source.get(), &EcamSource::changed, this, &QQuickItem::update, Qt::QueuedConnection);
+    connect(m_source.get(), &EcamSource::changed, this, &EcamDisplay::refresh, Qt::QueuedConnection);
     connect(m_source.get(), &EcamSource::changed, this, &EcamDisplay::updateNames, Qt::QueuedConnection);
+    connect(m_source.get(), &EcamSource::unitsChanged, this, &EcamDisplay::plasmaUnitsChanged);
+    connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, &EcamDisplay::updatePlace);
 }
 
 EcamDisplay::~EcamDisplay()
 {
-    setRunning(false);
-    ecam_scene_free(m_scene);
+    m_source->remove(this);
+    if (m_active) {
+        m_source->addRunning(-1);
+    }
+    if (m_scene) {
+        ecam_scene_free(m_source->engine(), m_scene);
+        m_source->tell();
+    }
+}
+
+void EcamDisplay::componentComplete()
+{
+    QQuickItem::componentComplete();
+    if (m_source->engine()) {
+        m_scene = ecam_scene_new(m_source->engine(), m_preview);
+    }
+    if (!m_preview) {
+        m_source->add(this);
+    } else {
+        m_source->readUnits();
+    }
+    apply();
+    updatePlace();
+    updateNames();
 }
 
 void EcamDisplay::setSettings(const QVariantMap &settings)
@@ -70,16 +87,9 @@ void EcamDisplay::setSettings(const QVariantMap &settings)
     }
 }
 
-void EcamDisplay::componentComplete()
-{
-    QQuickItem::componentComplete();
-    updateNames();
-    apply();
-}
-
 void EcamDisplay::apply()
 {
-    if (!isComponentComplete()) {
+    if (!m_scene) {
         return;
     }
     QByteArray text;
@@ -88,21 +98,119 @@ void EcamDisplay::apply()
     }
     if (text != m_applied) {
         m_applied = text;
-        ecam_configure(m_preview ? nullptr : m_source->engine(), m_scene, text.constData());
-        update();
+        ecam_configure(m_source->engine(), m_scene, text.constData());
+        // It may also change what the others show.
+        m_source->tell();
+        if (!m_preview) {
+            m_source->share(this);
+        }
     }
 }
 
-static QStringList names(const EcamEngine *engine, uint32_t kind)
+void EcamDisplay::setStandsFor(QQuickItem *item)
+{
+    if (m_standsFor != item) {
+        m_standsFor = item;
+        Q_EMIT standsForChanged();
+        updatePlace();
+    }
+}
+
+/// Plasma's object for the desktop that an item belongs to. It numbers the
+/// screens in the user's order; what Qt calls the primary screen is not always
+/// the main one, for example after it was plugged in again.
+static QObject *desktopOf(const QQuickItem *item)
+{
+    for (; item; item = item->parentItem()) {
+        auto *desktop = item->property("plasmoid").value<QObject *>();
+        if (desktop && desktop->property("screen").isValid()) {
+            return desktop;
+        }
+    }
+    return nullptr;
+}
+
+void EcamDisplay::updatePlace()
+{
+    if (!m_scene) {
+        return;
+    }
+    const QQuickWindow *on = m_standsFor && m_standsFor->window() ? m_standsFor->window() : window();
+    QScreen *screen = on ? on->screen() : nullptr;
+    if (m_screen != screen) {
+        if (m_screen) {
+            disconnect(m_screen, nullptr, this, nullptr);
+        }
+        m_screen = screen;
+        if (screen) {
+            connect(screen, &QScreen::geometryChanged, this, &EcamDisplay::updatePlace);
+        }
+    }
+    QObject *desktop = desktopOf(m_standsFor ? m_standsFor.data() : this);
+    if (m_desktop != desktop) {
+        if (m_desktop) {
+            disconnect(m_desktop, nullptr, this, nullptr);
+        }
+        m_desktop = desktop;
+        if (desktop) {
+            connect(desktop, SIGNAL(screenChanged(int)), this, SLOT(updatePlace()));
+        }
+    }
+    const bool first = desktop ? desktop->property("screen").toInt() == 0 : screen == QGuiApplication::primaryScreen();
+    const QPoint at = screen ? screen->geometry().topLeft() : QPoint();
+    ecam_set_place(m_source->engine(), m_scene, screen, first, at.x(), at.y());
+    m_source->tell();
+    updateActive();
+}
+
+void EcamDisplay::setRunning(bool running)
+{
+    if (m_running != running) {
+        m_running = running;
+        Q_EMIT runningChanged();
+        updateActive();
+    }
+}
+
+void EcamDisplay::updateActive()
+{
+    // Plasma keeps the wallpaper of a screen that was unplugged.
+    const bool active = m_running && m_scene && window();
+    if (m_active != active) {
+        m_active = active;
+        ecam_set_running(m_source->engine(), m_scene, active);
+        m_source->addRunning(active ? 1 : -1);
+        m_source->tell();
+    }
+}
+
+void EcamDisplay::setWantsNotices(bool wants)
+{
+    if (m_wantsNotices != wants) {
+        m_wantsNotices = wants;
+        Q_EMIT wantsNoticesChanged();
+        m_source->electCounter();
+    }
+}
+
+void EcamDisplay::setCountsNotices(bool counts)
+{
+    if (m_countsNotices != counts) {
+        m_countsNotices = counts;
+        Q_EMIT countsNoticesChanged();
+    }
+}
+
+static QStringList names(const EcamEngine *engine, const EcamSceneBuffer *scene, uint32_t kind)
 {
     QByteArray text(4096, Qt::Uninitialized);
-    text.truncate(qsizetype(ecam_names(engine, kind, text.data(), size_t(text.size()))));
+    text.truncate(qsizetype(ecam_names(engine, scene, kind, text.data(), size_t(text.size()))));
     return QString::fromUtf8(text).split(u'\n', Qt::SkipEmptyParts);
 }
 
 QStringList EcamDisplay::gpus() const
 {
-    return names(nullptr, 0);
+    return names(nullptr, nullptr, 0);
 }
 
 void EcamDisplay::updateNames()
@@ -111,13 +219,18 @@ void EcamDisplay::updateNames()
     if (!m_preview) {
         return;
     }
-    const QStringList disks = names(m_source->engine(), 1);
-    const QStringList fans = names(m_source->engine(), 2);
+    const QStringList disks = names(m_source->engine(), m_scene, 1);
+    const QStringList fans = names(m_source->engine(), m_scene, 2);
     if (m_disks != disks || m_fans != fans) {
         m_disks = disks;
         m_fans = fans;
         Q_EMIT namesChanged();
     }
+}
+
+QVariantMap EcamDisplay::sharedSettings() const
+{
+    return m_source->sharedSettings();
 }
 
 void EcamDisplay::setNotices(int messages, int mail, int other, bool doNotDisturb)
@@ -130,8 +243,10 @@ void EcamDisplay::setNotices(int messages, int mail, int other, bool doNotDistur
 
 void EcamDisplay::choosePage()
 {
-    ecam_choose_page(m_scene);
-    update();
+    if (m_scene) {
+        ecam_choose_page(m_scene);
+        build();
+    }
 }
 
 QStringList EcamDisplay::categories(const QString &desktopEntry)
@@ -155,27 +270,61 @@ QStringList EcamDisplay::categories(const QString &desktopEntry)
     return found;
 }
 
-void EcamDisplay::setRunning(bool running)
-{
-    if (m_running != running) {
-        m_running = running;
-        m_source->addRunning(running ? 1 : -1);
-        Q_EMIT runningChanged();
-    }
-}
-
 void EcamDisplay::itemChange(ItemChange change, const ItemChangeData &data)
 {
-    if (change == ItemDevicePixelRatioHasChanged) {
-        update();
-    }
     QQuickItem::itemChange(change, data);
+    if (change == ItemDevicePixelRatioHasChanged) {
+        build();
+    } else if (change == ItemSceneChange) {
+        // `this` as the receiver, so only connections made here are cut.
+        if (m_window) {
+            disconnect(m_window, nullptr, this, nullptr);
+        }
+        m_window = data.window;
+        if (data.window) {
+            connect(data.window, &QWindow::screenChanged, this, &EcamDisplay::updatePlace);
+        }
+        updatePlace();
+    }
 }
 
 void EcamDisplay::geometryChange(const QRectF &now, const QRectF &before)
 {
     QQuickItem::geometryChange(now, before);
     if (now.size() != before.size()) {
+        build();
+    }
+}
+
+void EcamDisplay::refresh()
+{
+    if (!m_scene) {
+        return;
+    }
+    const EcamRole role = ecam_role(m_source->engine(), m_scene);
+    if (role.displays != m_role.displays || role.page != m_role.page || role.given != m_role.given) {
+        m_role = role;
+        Q_EMIT roleChanged();
+    }
+    // What nobody sees can wait, but not the very first picture.
+    if (m_active || !m_drawn) {
+        build();
+    }
+}
+
+void EcamDisplay::build()
+{
+    if (!m_scene || !window() || width() <= 0 || height() <= 0) {
+        return;
+    }
+    // The preview is shown smaller than it is.
+    const qreal shown = mapRectToScene(QRectF(0, 0, width(), height())).width() / width();
+    const qreal scale = window()->effectiveDevicePixelRatio() * (shown > 0 ? shown : 1);
+    const uint32_t stale = ecam_build(m_source->engine(), m_scene, float(width()), float(height()), float(scale));
+    m_stale |= stale | (scale != m_scale ? s_text : 0);
+    m_scale = scale;
+    m_drawn = true;
+    if (m_stale) {
         update();
     }
 }
@@ -184,61 +333,28 @@ void EcamDisplay::geometryChange(const QRectF &now, const QRectF &before)
 QSGNode *EcamDisplay::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 {
     auto *root = static_cast<RootNode *>(old);
-    if (!m_source->engine() || width() <= 0 || height() <= 0) {
+    if (!m_drawn || width() <= 0 || height() <= 0) {
         delete root;
         return nullptr;
     }
     if (!root) {
         root = new RootNode;
-        auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0, 0, QSGGeometry::UnsignedShortType);
-        geometry->setDrawingMode(QSGGeometry::DrawTriangles);
-        root->shapes = new QSGGeometryNode;
-        root->shapes->setGeometry(geometry);
-        root->shapes->setMaterial(new QSGVertexColorMaterial);
-        root->shapes->setFlags(QSGNode::OwnsGeometry | QSGNode::OwnsMaterial);
-        root->appendChildNode(root->shapes);
+        m_stale = s_shapes | s_text;
     }
-
-    const EcamSceneData scene = ecam_build(m_source->engine(), m_scene, width(), height(), window()->effectiveDevicePixelRatio());
-
-    QSGGeometry *geometry = root->shapes->geometry();
-    geometry->allocate(int(scene.vertexCount), int(scene.indexCount));
-    std::memcpy(geometry->vertexData(), scene.vertices, scene.vertexCount * sizeof(EcamVertex));
-    std::memcpy(geometry->indexData(), scene.indices, scene.indexCount * sizeof(uint16_t));
-    root->shapes->markDirty(QSGNode::DirtyGeometry);
-
-    // Text layout is the expensive part, and most labels never change.
-    while (root->labels.size() > scene.runCount) {
-        root->removeChildNode(root->labels.back().node);
-        delete root->labels.back().node;
-        root->labels.pop_back();
-    }
-    QFont font(fontFamily());
-    for (size_t i = 0; i < scene.runCount; ++i) {
-        const EcamTextRun &run = scene.runs[i];
-        const QByteArrayView text(scene.text + run.offset, qsizetype(run.len));
-        if (i == root->labels.size()) {
-            QSGTextNode *node = window()->createTextNode();
-            node->setFlag(QSGNode::OwnedByParent);
-            root->appendChildNode(node);
-            root->labels.push_back({node, {}, {}});
+    const EcamSceneData scene = ecam_scene_data(m_scene);
+    if (m_stale & s_shapes) {
+        QSGGeometry *geometry = root->shapes->geometry();
+        if (geometry->vertexCount() != int(scene.vertexCount) || geometry->indexCount() != int(scene.indexCount)) {
+            geometry->allocate(int(scene.vertexCount), int(scene.indexCount));
         }
-        Label &label = root->labels[i];
-        if (label.shows(run, text)) {
-            continue;
-        }
-        label.run = run;
-        label.text = text.toByteArray();
-        label.node->clear();
-        font.setPixelSize(qMax(1, qRound(run.size)));
-        QTextLayout layout(QString::fromUtf8(text), font);
-        layout.beginLayout();
-        QTextLine line = layout.createLine();
-        line.setLineWidth(width());
-        layout.endLayout();
-        label.node->setColor(QColor(run.rgba[0], run.rgba[1], run.rgba[2], run.rgba[3]));
-        label.node->addTextLayout(QPointF(run.x, run.y - line.ascent()), &layout);
+        std::memcpy(geometry->vertexData(), scene.vertices, scene.vertexCount * sizeof(EcamVertex));
+        std::memcpy(geometry->indexData(), scene.indices, scene.indexCount * sizeof(uint16_t));
+        root->shapes->markDirty(QSGNode::DirtyGeometry);
     }
+    if (m_stale & s_text) {
+        root->text->show(scene, m_scale, window());
+    }
+    m_stale = 0;
     return root;
 }
 

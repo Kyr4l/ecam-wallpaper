@@ -67,6 +67,11 @@ impl Latch {
         self.on
     }
 
+    /// The next step looks at the same reading again, so it must not count twice.
+    fn again(&mut self) {
+        self.count = self.count.saturating_sub(1);
+    }
+
     /// For values where higher is worse.
     pub(crate) fn above(&mut self, v: f32, set: f32, clear: f32, need: u8) -> bool {
         self.step(v >= set, v < clear, need)
@@ -119,6 +124,17 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    /// To be called before an update that brings no new reading, only other
+    /// facts or settings: alerts wait for several readings, not for several calls.
+    pub fn again(&mut self) {
+        let one = [
+            &mut self.cpu_hot, &mut self.nvme_hot, &mut self.bat_low, &mut self.bat_critical, &mut self.mem_high,
+            &mut self.mem_critical, &mut self.mem_stall, &mut self.offline, &mut self.vpn.off,
+        ];
+        let disks = self.disks.iter_mut().flat_map(|(_, low, full)| [low, full]);
+        one.into_iter().chain(&mut self.gpu_hot).chain(&mut self.fans).chain(disks).for_each(Latch::again);
+    }
+
     /// Returns the active alerts, warnings first.
     pub fn update(&mut self, s: &Snapshot, cfg: &Config) -> Vec<Alert> {
         let mut out = Vec::new();
@@ -255,6 +271,21 @@ mod tests {
         assert!(has(&m.update(&s, &Config::default()), "CPU OVERHEAT"));
         s.cpu_temp = Some(89.0);
         assert!(!has(&m.update(&s, &Config::default()), "CPU OVERHEAT"));
+    }
+
+    #[test]
+    fn looking_again_confirms_nothing() {
+        let (mut m, mut s, c) = (Monitor::default(), base(), Config::default());
+        s.cpu_temp = Some(97.0);
+        m.update(&s, &c);
+        for _ in 0..20 {
+            m.again();
+            assert!(m.update(&s, &c).is_empty());
+        }
+        m.update(&s, &c);
+        assert!(has(&m.update(&s, &c), "CPU OVERHEAT"));
+        m.again();
+        assert!(has(&m.update(&s, &c), "CPU OVERHEAT"), "and takes nothing back");
     }
 
     #[test]

@@ -63,9 +63,18 @@ macro_rules! config {
 }
 
 config! {
+    // ---- several screens, handled by the front end
+    /// All screens with this setting have the same settings, apart from those
+    /// about the layout and the page.
+    SharedSettings shared_settings: bool = true;
+    /// When the shared settings were changed, in ms since 1970; the latest win.
+    /// Text, as Plasma reads no numbers of this size.
+    SharedRevision shared_revision: String = String::new();
+
     // ---- layout
-    /// 0 both, 1 engines and messages only, 2 system pages only.
-    Displays displays: i32 = 0;
+    /// 0 both, 1 engines and messages only, 2 system pages only, 3 spread over
+    /// the screens: both if there is one, else a display on each.
+    Displays displays: i32 = 3;
     /// 0 whichever leaves more room, 1 side by side, 2 stacked.
     Arrangement arrangement: i32 = 0;
     SwapDisplays swap: bool = false;
@@ -119,8 +128,8 @@ config! {
     Status2 status2: i32 = 4;
     Status3 status3: i32 = 6;
     Clock12h clock_12h: bool = false;
-    /// GB of a thousand million bytes instead of GiB.
-    DecimalUnits decimal_units: bool = false;
+    /// 0 as Plasma is set up, 1 IEC, 2 JEDEC, 3 metric; see `sizes`.
+    Units units: i32 = 0;
     /// Names as shown, separated by commas.
     HiddenDisks hidden_disks: String = String::new();
 
@@ -181,6 +190,12 @@ config! {
     GpuReadings gpu_readings: bool = false;
     /// 0 the real system, 1 to 3 the demos.
     Demo demo: i32 = 0;
+
+    // ---- lock screen, handled by the front end
+    /// 0 the clock glides up, 1 only a clock at first, 2 a hard page change.
+    LockStyle lock_style: i32 = 0;
+    /// Milliseconds that the clock moves.
+    LockSpeed lock_speed: i32 = 450;
 }
 
 impl Config {
@@ -190,6 +205,17 @@ impl Config {
             c.set(key, value);
         }
         c
+    }
+
+    /// How many of a unit make the next one, and what KiB, MiB and GiB are
+    /// called. IEC has names of its own for steps of 1024; JEDEC counts the same
+    /// but says KB, MB and GB, which in metric are steps of 1000.
+    pub(crate) fn sizes(&self) -> (f32, [&'static str; 3]) {
+        match self.units {
+            2 => (1024.0, ["KB", "MB", "GB"]),
+            3 => (1000.0, ["KB", "MB", "GB"]),
+            _ => (1024.0, ["KI", "MI", "GI"]),
+        }
     }
 
     pub fn hides_disk(&self, name: &str) -> bool {

@@ -31,8 +31,12 @@ impl Source {
         std::str::from_utf8(&buf[..valid]).ok()
     }
 
+    /// For files in sysfs, which come whole with the first read, so that a
+    /// second one to find the end can be saved.
     pub fn number(&self) -> Option<f64> {
-        self.read(&mut [0; 64])?.trim().parse().ok()
+        let mut buf = [0; 64];
+        let n = self.0.read_at(&mut buf, 0).ok()?;
+        std::str::from_utf8(&buf[..n]).ok()?.trim().parse().ok()
     }
 
     /// A temperature in °C from a file in millidegrees.

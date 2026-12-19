@@ -12,6 +12,8 @@ const SLOW: f32 = 10.0;
 const FANS_COOL: f32 = 60.0;
 const FANS_HOT: f32 = 10.0;
 const DISCOVER: f32 = 60.0;
+/// Loads over less time than this would only be noise.
+const BRIEF: f32 = 0.2;
 
 struct NetDev {
     name: String,
@@ -200,12 +202,13 @@ impl Sampler {
     pub fn sample(&mut self, fans: bool) -> Snapshot {
         let t = Instant::now();
         let dt = self.last.replace(t).map_or(0.0, |l| (t - l).as_secs_f32());
-        self.fast(dt, fans);
+        // First, so that the very first picture is complete.
         self.discover_age += dt;
         if self.discover_age >= DISCOVER {
             self.discover_age = 0.0;
             self.discover();
         }
+        self.fast(dt, fans);
         self.slow_age += dt;
         if self.slow_age >= SLOW {
             self.slow_age = 0.0;
@@ -234,7 +237,8 @@ impl Sampler {
     /// `threads` asks for the load of each thread.
     fn fast(&mut self, dt: f32, threads: bool) {
         let (buf, now) = (&mut self.buf, &mut self.now);
-        let stat = self.stat.as_ref().and_then(|s| s.read(buf));
+        let enough = self.cpu_ticks.1 == 0 || dt >= BRIEF;
+        let stat = self.stat.as_ref().filter(|_| enough).and_then(|s| s.read(buf));
         if let Some(stat) = stat.filter(|_| threads) {
             for (id, ticks) in thread_ticks(stat) {
                 let Some(t) = self.threads.iter_mut().find(|t| t.id == id) else { continue };
@@ -298,11 +302,10 @@ impl Sampler {
 
         if let Some(t) = self.netdev.as_ref().and_then(|s| s.read(buf)) {
             let bytes = net_bytes(t, |name| self.nets.iter().any(|n| n.name == name));
-            if let Some(old) = self.net_bytes.filter(|_| dt < 60.0 && dt > 0.1) {
+            if let Some(old) = self.net_bytes.filter(|_| (BRIEF..90.0).contains(&dt)) {
                 now.rx_bps = (bytes.0.saturating_sub(old.0) as f32 / dt) as u64;
                 now.tx_bps = (bytes.1.saturating_sub(old.1) as f32 / dt) as u64;
             }
-            // The first sample runs before the cards are known.
             self.net_bytes = (!self.nets.is_empty()).then_some(bytes);
         }
         (now.clock, now.date) = local_time();
@@ -599,5 +602,7 @@ mod tests {
     fn samples_this_machine() {
         let s = Sampler::new().sample(false);
         assert!(s.mem_total_kib > 0 && !s.disks.is_empty());
+        let swaps = text("/proc/swaps").unwrap_or_default();
+        assert_eq!(s.zram.is_some(), !zram_swaps(&swaps).is_empty(), "known from the first reading on");
     }
 }

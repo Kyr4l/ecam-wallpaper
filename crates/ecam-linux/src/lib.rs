@@ -8,5 +8,5 @@ mod nvml;
 mod sampler;
 mod source;
 
-pub use engine::Engine;
+pub use engine::{Engine, Place, ScreenId};
 pub use sampler::Sampler;

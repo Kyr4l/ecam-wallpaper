@@ -1,21 +1,33 @@
 import QtQuick
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
-import org.kde.taskmanager as TaskManager
 import "ecam"
 
 WallpaperItem {
     id: root
 
-    property bool covered: false
+    /// The lock screen knows neither windows nor notifications.
+    readonly property bool locked: Application.name === "kscreenlocker_greet"
+    /// Set by ECAM's lock screen, which uses the other half: 0 while it shows its
+    /// clock, up to 1 with the login. Below 0 there is none, and nothing changes.
+    property real lockProgress: -1
+    readonly property bool halved: lockProgress >= 0
+    readonly property bool upright: height > width
+    /// Whether the gauges only come with the login.
+    readonly property bool late: halved && configuration.LockStyle === 1
 
     // One entry of the desktop's menu for each page of the system display.
     component PageAction: PlasmaCore.Action {
         required property int page
 
-        icon.name: root.configuration.Page === page ? "checkmark" : ""
-        visible: root.configuration.Displays !== 1
+        icon.name: ecam.page === page ? "checkmark" : ""
+        visible: ecam.displays !== 1
         onTriggered: {
+            // A further screen shows something else than the overview by itself,
+            // so asking for that one means to choose by hand from now on.
+            if (ecam.pageGiven && page === 0) {
+                root.configuration.Displays = 2;
+            }
             root.configuration.Page = page;
             root.configuration.writeConfig();
             ecam.choosePage();
@@ -30,18 +42,6 @@ WallpaperItem {
         PageAction { page: 4; text: "ECAM: Storage" }
     ]
 
-    function updateCovered() {
-        for (let i = 0; i < tasks.count; ++i) {
-            const index = tasks.index(i, 0);
-            if (tasks.data(index, TaskManager.AbstractTasksModel.IsMaximized)
-                || tasks.data(index, TaskManager.AbstractTasksModel.IsFullScreen)) {
-                covered = true;
-                return;
-            }
-        }
-        covered = false;
-    }
-
     Backdrop {
         anchors.fill: parent
         picture: root.configuration.BackgroundImage
@@ -51,50 +51,46 @@ WallpaperItem {
 
     EcamDisplay {
         id: ecam
-        anchors.fill: parent
+        x: root.late ? (root.lockProgress - 1) * root.width / 10 : 0
+        width: root.halved && !root.upright ? root.width / 2 : root.width
+        height: root.halved && root.upright ? root.height / 2 : root.height
+        opacity: root.late ? root.lockProgress : 1
+        visible: opacity > 0
         settings: {
             const values = {};
             for (const key of root.configuration.keys()) {
-                values[key] = root.configuration[key];
+                // Plasma lists the default of each setting like another one.
+                if (!key.endsWith("Default")) {
+                    values[key] = root.configuration[key];
+                }
+            }
+            if (root.halved) {
+                values.Displays = 1;
             }
             return values;
         }
-        running: visible && !(root.covered && root.configuration.PauseWhenCovered)
+        running: visible && !coverage.item?.covered
+        wantsNotices: !root.locked && (root.configuration.MemoMessages || root.configuration.MemoMail
+            || root.configuration.MemoOther || root.configuration.MemoQuiet || root.configuration.QuietCautions)
+        onAdopt: settings => {
+            for (const key in settings) {
+                root.configuration[key] = settings[key];
+            }
+            root.configuration.writeConfig();
+        }
     }
 
     Loader {
-        active: root.configuration.MemoMessages || root.configuration.MemoMail || root.configuration.MemoOther
-            || root.configuration.MemoQuiet || root.configuration.QuietCautions
+        active: ecam.countsNotices
         sourceComponent: Notices {
             display: ecam
         }
-        onActiveChanged: if (!active) ecam.setNotices(0, 0, 0, false)
     }
 
-    TaskManager.VirtualDesktopInfo {
-        id: desktops
-    }
-
-    TaskManager.ActivityInfo {
-        id: activities
-    }
-
-    // Windows on this screen, desktop and activity that are not minimised.
-    TaskManager.TasksModel {
-        id: tasks
-
-        groupMode: TaskManager.TasksModel.GroupDisabled
-        sortMode: TaskManager.TasksModel.SortDisabled
-        virtualDesktop: desktops.currentDesktop
-        activity: activities.currentActivity
-        screenGeometry: Qt.rect(root.Screen.virtualX, root.Screen.virtualY, root.Screen.width, root.Screen.height)
-        filterByVirtualDesktop: true
-        filterByActivity: true
-        filterByScreen: true
-        filterMinimized: true
-
-        onCountChanged: Qt.callLater(root.updateCovered)
-        onDataChanged: Qt.callLater(root.updateCovered)
-        onModelReset: Qt.callLater(root.updateCovered)
+    Loader {
+        id: coverage
+        anchors.fill: parent
+        active: root.configuration.PauseWhenCovered && !root.locked
+        sourceComponent: Coverage {}
     }
 }

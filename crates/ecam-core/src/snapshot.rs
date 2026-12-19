@@ -153,6 +153,15 @@ fn round(v: &mut f32, step: f32) {
     *v = (*v / step).round() * step;
 }
 
+/// In KiB.
+const GIB: u64 = 1024 * 1024;
+
+/// Rounds to `step` KiB, but below one GiB to the MiB that are shown there.
+fn round_size(kib: &mut u64, step: u64) {
+    let step = if *kib < GIB { 1024 } else { step };
+    *kib = (*kib + step / 2) / step * step;
+}
+
 impl Snapshot {
     /// Rounds every value to the precision that is drawn, so that two
     /// snapshots compare equal exactly when they would look the same.
@@ -184,16 +193,13 @@ impl Snapshot {
         for f in self.fans.iter_mut().flatten() {
             *f = (*f + 50) / 100 * 100;
         }
-        // 0.1 GiB steps.
-        let step = 1024 * 1024 / 10;
         for kib in [&mut self.mem_used_kib, &mut self.swap_used_kib] {
-            *kib = (*kib + step / 2) / step * step;
+            round_size(kib, GIB / 10);
         }
         if let Some(z) = &mut self.zram {
-            z.used_kib = (z.used_kib + step / 2) / step * step;
-            // Shown with one more digit, as it is often small.
-            let fine = step / 10;
-            z.ram_kib = (z.ram_kib + fine / 2) / fine * fine;
+            round_size(&mut z.used_kib, GIB / 10);
+            // Shown with one more digit.
+            round_size(&mut z.ram_kib, GIB / 100);
             round(&mut z.ratio, 0.1);
         }
         if let Some(b) = &mut self.battery {
@@ -210,8 +216,8 @@ impl Snapshot {
             round(p, if *p < 10.0 { 0.1 } else { 1.0 });
         }
         for r in [&mut self.rx_bps, &mut self.tx_bps] {
-            // KB/s below 1 MB/s, 0.1 MB/s above.
-            let step = if *r < 1_000_000 { 1_000 } else { 100_000 };
+            // A tenth of what is shown, which may be steps of 1000 or of 1024.
+            let step = if *r < 1_000_000 { 100 } else { 10_000 };
             *r = (*r + step / 2) / step * step;
         }
     }
@@ -243,6 +249,12 @@ impl Snapshot {
         } else {
             format!("GPU {}", i + 1)
         }
+    }
+
+    /// The same where it stands beside the CPU: a maker alone could mean either.
+    pub fn gpu_title(&self, i: usize) -> String {
+        let name = self.gpu_name(i);
+        if name == self.gpus[i].vendor { name + " GPU" } else { name }
     }
 
     /// Speed of the fan that cools this GPU. Laptops with two fans have one for

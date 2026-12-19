@@ -3,9 +3,9 @@
 //! Every function catches panics, because unwinding into C++ is undefined and
 //! aborting would close the user's desktop.
 
-use crate::engine::Engine;
+use crate::engine::{Engine, Place, ScreenId};
 use crate::gpu::gpu_names;
-use ecam_core::{Config, Notices, Scene, TextRun, Vertex, View};
+use ecam_core::{Config, Notices, Role, Scene, TextRun, Vertex, View};
 use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -17,11 +17,39 @@ struct Context(*mut c_void);
 // SAFETY: the plugin guarantees that `changed` may be called from any thread.
 unsafe impl Send for Context {}
 
-/// One display's picture and its own settings.
+/// One screen's picture, and the one before to compare with.
 #[derive(Default)]
 pub struct SceneBuffer {
+    screen: ScreenId,
     scene: Scene,
-    config: Config,
+    before: Scene,
+}
+
+/// Parts of the picture that are new; see `ecam_build`.
+const SHAPES: u32 = 1;
+const TEXT: u32 = 2;
+
+impl SceneBuffer {
+    fn build(&mut self, engine: &Engine, view: View) -> u32 {
+        // The old picture gives its memory to the next one.
+        let Self { scene, before, .. } = self;
+        std::mem::swap(&mut scene.vertices, &mut before.vertices);
+        std::mem::swap(&mut scene.indices, &mut before.indices);
+        std::mem::swap(&mut scene.runs, &mut before.runs);
+        std::mem::swap(&mut scene.text, &mut before.text);
+        engine.build(self.screen, scene, view);
+        let shapes = scene.vertices != before.vertices || scene.indices != before.indices;
+        let text = scene.runs != before.runs || scene.text != before.text;
+        (u32::from(shapes) * SHAPES) | (u32::from(text) * TEXT)
+    }
+}
+
+/// What a screen shows, in terms of the settings with the same names.
+#[repr(C)]
+pub struct RoleData {
+    displays: i32,
+    page: i32,
+    given: bool,
 }
 
 #[repr(C)]
@@ -59,37 +87,46 @@ pub unsafe extern "C" fn ecam_stop(engine: *mut Engine) {
 }
 
 /// # Safety
-/// `engine` must be null or a live engine.
+/// Both pointers must be live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ecam_set_running(engine: *const Engine, on: bool) {
+pub unsafe extern "C" fn ecam_set_running(engine: *const Engine, scene: *const SceneBuffer, on: bool) {
     // SAFETY: promised by the caller.
-    if let Some(e) = unsafe { engine.as_ref() } {
-        guard((), || e.set_running(on));
-    }
+    let (engine, scene) = unsafe { (&*engine, &*scene) };
+    guard((), || engine.set_running(scene.screen, on));
 }
 
-/// Applies `Key=value` lines to the engine, the scene, or both; what is left
-/// out takes its default.
+/// Where the screen of this scene is. Without `present` it is on none.
 ///
 /// # Safety
-/// Both pointers must be null or live, `scene` not in use elsewhere, and
-/// `settings` a NUL-terminated string.
+/// Both pointers must be live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ecam_configure(engine: *const Engine, scene: *mut SceneBuffer, settings: *const c_char) {
-    if settings.is_null() {
-        return;
-    }
+pub unsafe extern "C" fn ecam_set_place(engine: *const Engine, scene: *const SceneBuffer, present: bool, primary: bool, x: i32, y: i32) {
     // SAFETY: promised by the caller.
-    let (engine, scene, settings) = unsafe { (engine.as_ref(), scene.as_mut(), CStr::from_ptr(settings)) };
-    guard((), || {
-        let config = Config::parse(&settings.to_string_lossy());
-        if let Some(s) = scene {
-            s.config = config.clone();
-        }
-        if let Some(e) = engine {
-            e.configure(config);
-        }
-    });
+    let (engine, scene) = unsafe { (&*engine, &*scene) };
+    guard((), || engine.set_place(scene.screen, present.then_some(Place { further: !primary, x, y })));
+}
+
+/// Applies `Key=value` lines; what is left out takes its default.
+///
+/// # Safety
+/// The first two pointers must be live, and `settings` a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ecam_configure(engine: *const Engine, scene: *const SceneBuffer, settings: *const c_char) {
+    // SAFETY: promised by the caller.
+    let (engine, scene, settings) = unsafe { (&*engine, &*scene, CStr::from_ptr(settings)) };
+    guard((), || engine.configure(scene.screen, Config::parse(&settings.to_string_lossy())));
+}
+
+/// What the screen shows, which may depend on the other screens.
+///
+/// # Safety
+/// Both pointers must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ecam_role(engine: *const Engine, scene: *const SceneBuffer) -> RoleData {
+    // SAFETY: promised by the caller.
+    let (engine, scene) = unsafe { (&*engine, &*scene) };
+    let Role { displays, page, given, .. } = guard(None, || engine.role(scene.screen)).unwrap_or(Role::alone(&Config::default()));
+    RoleData { displays, page, given }
 }
 
 /// Unread notifications by kind.
@@ -112,6 +149,18 @@ pub unsafe extern "C" fn ecam_set_profile(engine: *const Engine, name: *const c_
     if let (Some(e), false) = (unsafe { engine.as_ref() }, name.is_null()) {
         let name = unsafe { CStr::from_ptr(name) };
         guard((), || e.set_profile(&name.to_string_lossy()));
+    }
+}
+
+/// The units that Plasma is set to: 1 IEC, 2 JEDEC, 3 metric.
+///
+/// # Safety
+/// `engine` must be null or a live engine.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ecam_set_units(engine: *const Engine, units: i32) {
+    // SAFETY: promised by the caller.
+    if let Some(e) = unsafe { engine.as_ref() } {
+        guard((), || e.set_units(units));
     }
 }
 
@@ -147,15 +196,17 @@ pub unsafe extern "C" fn ecam_set_failed_units(engine: *const Engine, units: *co
 /// returns their length. Names that do not fit into `size` bytes are left out.
 ///
 /// # Safety
-/// `engine` must be null or live, and `out` have room for `size` bytes.
+/// `engine` and `scene` must be null or live, and `out` have room for `size`
+/// bytes. Only the GPUs are known without the other two.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ecam_names(engine: *const Engine, kind: u32, out: *mut u8, size: usize) -> usize {
+pub unsafe extern "C" fn ecam_names(engine: *const Engine, scene: *const SceneBuffer, kind: u32, out: *mut u8, size: usize) -> usize {
     // SAFETY: promised by the caller.
-    let engine = unsafe { engine.as_ref() };
-    let names = guard(vec![], || match kind {
-        0 => gpu_names(),
-        1 => engine.map(Engine::disk_names).unwrap_or_default(),
-        _ => engine.map(Engine::fan_names).unwrap_or_default(),
+    let on = unsafe { engine.as_ref().zip(scene.as_ref()) };
+    let names = guard(vec![], || match (kind, on) {
+        (0, _) => gpu_names(),
+        (1, Some((engine, scene))) => engine.disk_names(scene.screen),
+        (2, Some((engine, scene))) => engine.fan_names(scene.screen),
+        _ => vec![],
     });
     let mut text = String::new();
     for n in names {
@@ -171,9 +222,17 @@ pub unsafe extern "C" fn ecam_names(engine: *const Engine, kind: u32, out: *mut 
     text.len()
 }
 
+/// A picture for one more screen. A `preview` stands for the screen at the same
+/// place, and has no say in what is read.
+///
+/// # Safety
+/// `engine` must be live.
 #[unsafe(no_mangle)]
-pub extern "C" fn ecam_scene_new() -> *mut SceneBuffer {
-    Box::into_raw(Box::default())
+pub unsafe extern "C" fn ecam_scene_new(engine: *const Engine, preview: bool) -> *mut SceneBuffer {
+    // SAFETY: promised by the caller.
+    let engine = unsafe { &*engine };
+    let screen = guard(0, || engine.add_screen(preview));
+    Box::into_raw(Box::new(SceneBuffer { screen, ..SceneBuffer::default() }))
 }
 
 /// Someone chose a page, so present alerts no longer call up theirs.
@@ -189,31 +248,39 @@ pub unsafe extern "C" fn ecam_choose_page(scene: *mut SceneBuffer) {
 }
 
 /// # Safety
-/// `scene` must come from `ecam_scene_new` and not be used afterwards.
+/// `engine` must be live, `scene` come from `ecam_scene_new` with it, and not
+/// be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ecam_scene_free(scene: *mut SceneBuffer) {
-    if !scene.is_null() {
-        // SAFETY: ownership returns to Rust, as the caller promises.
-        drop(unsafe { Box::from_raw(scene) });
-    }
+pub unsafe extern "C" fn ecam_scene_free(engine: *const Engine, scene: *mut SceneBuffer) {
+    // SAFETY: promised by the caller; ownership returns to Rust.
+    let (engine, scene) = unsafe { (&*engine, Box::from_raw(scene)) };
+    guard((), || engine.remove_screen(scene.screen));
 }
 
-/// Draws the current state into `scene`. The returned pointers stay valid
-/// until the scene is built again or freed.
+/// Draws the current state into `scene`. Returns what is new in the picture: 1
+/// for the shapes, 2 for the text, 3 for both, 0 for nothing.
 ///
 /// # Safety
 /// Both pointers must be live, and `scene` must not be in use elsewhere.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ecam_build(engine: *const Engine, scene: *mut SceneBuffer, width: f32, height: f32, dpr: f32) -> SceneData {
+pub unsafe extern "C" fn ecam_build(engine: *const Engine, scene: *mut SceneBuffer, width: f32, height: f32, dpr: f32) -> u32 {
     // SAFETY: promised by the caller.
-    let (engine, SceneBuffer { scene, config }) = unsafe { (&*engine, &mut *scene) };
-    let ok = guard(false, || {
-        engine.build(scene, config, View { width, height, dpr, ..View::default() });
-        true
-    });
-    if !ok {
-        *scene = Scene::default();
-    }
+    let (engine, scene) = unsafe { (&*engine, &mut *scene) };
+    guard(None, || Some(scene.build(engine, View { width, height, dpr, ..View::default() }))).unwrap_or_else(|| {
+        (scene.scene, scene.before) = Default::default();
+        SHAPES | TEXT
+    })
+}
+
+/// The picture of the last `ecam_build`. The pointers stay valid until the
+/// next one.
+///
+/// # Safety
+/// `scene` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ecam_scene_data(scene: *const SceneBuffer) -> SceneData {
+    // SAFETY: promised by the caller.
+    let scene = unsafe { &(*scene).scene };
     SceneData {
         vertices: scene.vertices.as_ptr(),
         vertex_count: scene.vertices.len(),

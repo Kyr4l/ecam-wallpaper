@@ -5,9 +5,17 @@
       xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
   <kcfgfile name=""/>
   <group name="General">
+    <entry name="SharedSettings" type="Bool">
+      <label>Use the same settings on all screens, apart from layout and page.</label>
+      <default>true</default>
+    </entry>
+    <entry name="SharedRevision" type="String">
+      <label>When the shared settings were changed, in ms since 1970; the latest win.</label>
+      <default></default>
+    </entry>
     <entry name="Displays" type="Int">
-      <label>Displays: 0 both, 1 engines and messages only, 2 system pages only.</label>
-      <default>0</default>
+      <label>Displays: 0 both, 1 engines and messages only, 2 system pages only, 3 spread over the screens.</label>
+      <default>3</default>
     </entry>
     <entry name="Arrangement" type="Int">
       <label>Arrangement: 0 whichever is larger, 1 side by side, 2 stacked.</label>
@@ -169,9 +177,9 @@
       <label>Clock12h</label>
       <default>false</default>
     </entry>
-    <entry name="DecimalUnits" type="Bool">
-      <label>Decimal units: GB of a thousand million bytes instead of GiB.</label>
-      <default>false</default>
+    <entry name="Units" type="Int">
+      <label>Units of sizes: 0 as Plasma is set up, 1 IEC, 2 JEDEC, 3 metric.</label>
+      <default>0</default>
     </entry>
     <entry name="HiddenDisks" type="String">
       <label>Hidden disks: Names as shown, separated by commas.</label>
@@ -352,6 +360,14 @@
     <entry name="Demo" type="Int">
       <label>Demo: 0 the real system, 1 to 3 the demos.</label>
       <default>0</default>
+    </entry>
+    <entry name="LockStyle" type="Int">
+      <label>Lock screen: 0 the clock glides up, 1 only a clock at first, 2 a hard page change.</label>
+      <default>0</default>
+    </entry>
+    <entry name="LockSpeed" type="Int">
+      <label>Lock screen: milliseconds that the clock moves.</label>
+      <default>450</default>
     </entry>
   </group>
 </kcfg>

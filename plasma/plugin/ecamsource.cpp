@@ -1,9 +1,15 @@
 #include "ecamsource.h"
+#include "ecamdisplay.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QFileInfo>
+#include <QSettings>
+#include <QStandardPaths>
+
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -11,6 +17,15 @@ static const QString s_profiles = u"org.freedesktop.UPower.PowerProfiles"_s;
 static const QString s_profilesPath = u"/org/freedesktop/UPower/PowerProfiles"_s;
 static const QString s_properties = u"org.freedesktop.DBus.Properties"_s;
 static const QString s_pavfan = u"org.pavfan.Daemon1"_s;
+
+static const QString s_sharing = u"SharedSettings"_s;
+static const QString s_revision = u"SharedRevision"_s;
+/// Settings that each screen keeps for itself, even if the others are shared:
+/// the Layout tab and the page.
+static const QStringList s_own{
+    s_sharing,          u"Displays"_s,   u"Arrangement"_s,  u"SwapDisplays"_s, u"Size"_s,        u"ComponentSize"_s, u"PositionX"_s, u"PositionY"_s,
+    u"Gap"_s,           u"MarginTop"_s,  u"BottomMargin"_s, u"MarginLeft"_s,   u"MarginRight"_s, u"Page"_s,          u"CyclePages"_s,
+};
 
 std::shared_ptr<EcamSource> EcamSource::instance()
 {
@@ -35,12 +50,15 @@ EcamSource::EcamSource()
     QDBusConnection::systemBus().connect(s_profiles, s_profilesPath, s_properties, u"PropertiesChanged"_s, this,
                                          SLOT(profileChanged(QString, QVariantMap, QStringList)));
 
+    readUnits();
+
     // systemd does not announce changes to its list of failed units, so ask.
     m_unitTimer.setInterval(30'000);
     m_unitTimer.setTimerType(Qt::VeryCoarseTimer);
     connect(&m_unitTimer, &QTimer::timeout, this, [this] {
         readFailedUnits(QDBusConnection::systemBus(), &m_systemUnits);
         readFailedUnits(QDBusConnection::sessionBus(), &m_userUnits);
+        readUnits();
     });
 
     // HP's driver always reports 0 on some laptops; pavfan knows better. It is
@@ -63,6 +81,110 @@ EcamSource::~EcamSource()
     ecam_stop(m_engine);
 }
 
+void EcamSource::readUnits()
+{
+    // The user's own file comes first, then those of the system.
+    QList<std::pair<QString, QDateTime>> files;
+    const QStringList paths = QStandardPaths::locateAll(QStandardPaths::GenericConfigLocation, u"kdeglobals"_s);
+    for (const QString &path : paths) {
+        files.append({path, QFileInfo(path).lastModified()});
+    }
+    if (m_units != 0 && files == m_unitFiles) {
+        return;
+    }
+    m_unitFiles = files;
+    // The same key as KFormat reads: 0 IEC, 1 JEDEC, 2 metric.
+    int dialect = 0;
+    for (const QString &path : paths) {
+        const QVariant value = QSettings(path, QSettings::IniFormat).value(u"Locale/BinaryUnitDialect"_s);
+        if (value.isValid()) {
+            dialect = value.toInt();
+            break;
+        }
+    }
+    const int units = dialect >= 0 && dialect <= 2 ? dialect + 1 : 1;
+    if (m_units != units) {
+        m_units = units;
+        ecam_set_units(m_engine, units);
+        Q_EMIT unitsChanged();
+        tell();
+    }
+}
+
+void EcamSource::tell()
+{
+    if (!m_telling) {
+        m_telling = true;
+        QMetaObject::invokeMethod(
+            this,
+            [this] {
+                m_telling = false;
+                Q_EMIT changed();
+            },
+            Qt::QueuedConnection);
+    }
+}
+
+void EcamSource::add(EcamDisplay *display)
+{
+    m_displays.append(display);
+    electCounter();
+}
+
+void EcamSource::remove(EcamDisplay *display)
+{
+    m_displays.removeOne(display);
+    electCounter();
+}
+
+void EcamSource::electCounter()
+{
+    const auto chosen = std::find_if(m_displays.cbegin(), m_displays.cend(), [](const EcamDisplay *d) {
+        return d->wantsNotices();
+    });
+    if (chosen == m_displays.cend()) {
+        ecam_set_notices(m_engine, 0, 0, 0, false);
+    }
+    for (auto it = m_displays.cbegin(); it != m_displays.cend(); ++it) {
+        (*it)->setCountsNotices(it == chosen);
+    }
+}
+
+void EcamSource::share(EcamDisplay *display)
+{
+    const auto shares = [](const EcamDisplay *d) {
+        return d->settings().value(s_sharing, true).toBool();
+    };
+    const auto common = [](const EcamDisplay *d) {
+        QVariantMap settings = d->settings();
+        for (const QString &key : s_own) {
+            settings.remove(key);
+        }
+        return settings;
+    };
+    if (!shares(display)) {
+        return;
+    }
+    const QVariantMap settings = common(display);
+    const qint64 revision = settings.value(s_revision).toLongLong();
+    const qint64 known = m_shared.isEmpty() ? -1 : m_shared.value(s_revision).toLongLong();
+    // Values may arrive one by one, so the rest of a change still counts.
+    if (revision > known || (revision == known && revision > 0 && display == m_author && settings != m_shared)) {
+        m_shared = settings;
+        m_author = display;
+        // A copy, as storing settings could end in anything.
+        const auto displays = m_displays;
+        for (EcamDisplay *other : displays) {
+            if (other != display && shares(other) && other->settings().value(s_revision).toLongLong() <= revision && common(other) != m_shared
+                && revision > 0) {
+                Q_EMIT other->adopt(m_shared);
+            }
+        }
+    } else if (revision < known) {
+        Q_EMIT display->adopt(m_shared);
+    }
+}
+
 void EcamSource::addRunning(int delta)
 {
     const bool before = m_running > 0;
@@ -75,13 +197,13 @@ void EcamSource::addRunning(int delta)
         readProfile();
         readFailedUnits(QDBusConnection::systemBus(), &m_systemUnits);
         readFailedUnits(QDBusConnection::sessionBus(), &m_userUnits);
+        readUnits();
         m_unitTimer.start();
         readFanLevel();
     } else {
         m_unitTimer.stop();
         m_fanTimer.stop();
     }
-    ecam_set_running(m_engine, now);
 }
 
 void EcamSource::profileChanged(const QString &, const QVariantMap &properties, const QStringList &)

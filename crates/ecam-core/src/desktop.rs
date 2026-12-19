@@ -104,14 +104,15 @@ impl Gauges {
     }
 }
 
-/// A resource bar: name, unit, value, percentage, colour, and what zram costs.
+/// A resource bar: name, unit, value, percentage, colour, and for zram the
+/// memory it takes up and its ratio.
 struct Bar {
     name: String,
     unit: &'static str,
     value: String,
     percent: f32,
     color: Rgba,
-    zram: Option<Zram>,
+    zram: Option<(String, f32)>,
 }
 
 // ---- planning: arithmetic only, so that many plans can be tried -------------
@@ -147,7 +148,7 @@ fn temperatures(s: &Snapshot) -> Vec<(String, Option<f32>)> {
     list.extend(s.cpu_temp.map(|t| ("CPU PKG".into(), Some(t))));
     list.extend(hottest.map(|t| ("CORES MAX".into(), Some(t))));
     // A sleeping card keeps its line, or the page would change all the time.
-    list.extend(cards.map(|(i, g)| (s.gpu_name(i), g.temp)));
+    list.extend(cards.map(|(i, g)| (s.gpu_title(i), g.temp)));
     list.extend(s.nvme_temp.map(|t| ("NVME".into(), Some(t))));
     list.extend(s.pch_temp.map(|t| ("CHIPSET".into(), Some(t))));
     list.truncate(8);
@@ -715,17 +716,20 @@ impl Scene {
 
     fn bar(&mut self, x: f32, y: f32, w: f32, b: &Bar) {
         let pal = self.pal;
-        self.label(Left, x, y + 20.0, 20.0, pal.white, &clip(&b.name, 8));
+        let name = clip(&b.name, 10);
+        let room = w - b.unit.len() as f32 * 16.0 * ADVANCE - 8.0;
+        let size = (room / (name.chars().count().max(1) as f32 * ADVANCE)).min(20.0);
+        self.label(Left, x, y + 20.0, size, pal.white, &name);
         self.label(Right, x + w, y + 20.0, 16.0, pal.cyan, b.unit);
         self.label(Left, x, y + 48.0, 25.0, b.color, &b.value);
         self.label(Right, x + w, y + 48.0, 18.0, b.color, &format!("{:.0}%", b.percent));
         self.rect(x, y + 58.0, w, 8.0, pal.track);
         self.rect(x, y + 58.0, w * b.percent.clamp(0.0, 100.0) / 100.0, 8.0, b.color);
         // What compressed swap costs, and what it gains.
-        if let Some(z) = b.zram.filter(|z| z.ratio > 0.0) {
+        if let Some((ram, ratio)) = &b.zram {
             self.label(Left, x, y + 84.0, 14.0, pal.white, "RAM");
-            self.label(Left, x + 36.0, y + 84.0, 14.0, pal.green, &format!("{:.2}", z.ram_kib as f32 / 1048576.0));
-            self.label(Right, x + w, y + 84.0, 14.0, pal.green, &format!("{:.1}:1", z.ratio));
+            self.label(Left, x + 36.0, y + 84.0, 14.0, pal.green, ram);
+            self.label(Right, x + w, y + 84.0, 14.0, pal.green, &format!("{ratio:.1}:1"));
         }
     }
 
@@ -955,7 +959,7 @@ impl Scene {
         match part {
             Disks => self.disks(body, alone, s, alerts, cfg),
             Pressure => self.pressure(body, s, cfg),
-            Network => self.network(body, s),
+            Network => self.network(body, s, cfg),
             Temperature => {
                 let list = temperatures(s);
                 let step = body.h / list.len() as f32;
@@ -1033,7 +1037,7 @@ impl Scene {
         }
     }
 
-    fn network(&mut self, a: Area, s: &Snapshot) {
+    fn network(&mut self, a: Area, s: &Snapshot, cfg: &Config) {
         let pal = self.pal;
         let n = s.nets.len().min(4);
         let step = (a.h / (n + 1) as f32).min(LINE_STEP * 1.6);
@@ -1044,14 +1048,10 @@ impl Scene {
             self.label(Right, a.x + a.w, y(i), 20.0, c, text);
         }
         for (x, name, rate) in [(a.x, "RX", s.rx_bps), (a.x + a.w - 162.0, "TX", s.tx_bps)] {
-            let (text, unit) = if rate < 1_000_000 {
-                (format!("{}", rate / 1000), "KB/S")
-            } else {
-                (format!("{:.1}", rate as f32 / 1e6), "MB/S")
-            };
+            let (text, unit) = speed(rate, cfg);
             self.label(Left, x, y(n), 18.0, pal.white, name);
             self.label(Right, x + 112.0, y(n), 20.0, pal.green, &text);
-            self.label(Left, x + 120.0, y(n), 16.0, pal.cyan, unit);
+            self.label(Left, x + 120.0, y(n), 16.0, pal.cyan, &format!("{unit}/S"));
         }
     }
 
@@ -1298,7 +1298,7 @@ fn engine(what: i32, s: &Snapshot, alerts: &[Alert], cfg: &Config) -> Option<Eng
             let blank = Engine { name: "GPU".into(), red: cfg.gpu_hot as f32, fan: "--".into(), clock: "NONE".into(), ..Engine::default() };
             let Some(g) = s.gpus.get(i) else { return (i == 0).then_some(blank) };
             Some(Engine {
-                name: s.gpu_name(i),
+                name: s.gpu_title(i),
                 load: g.load,
                 temp: g.temp,
                 fan: rpm(s.gpu_fan(i)),
@@ -1318,14 +1318,23 @@ fn engine(what: i32, s: &Snapshot, alerts: &[Alert], cfg: &Config) -> Option<Eng
 }
 
 fn bars(s: &Snapshot, alerts: &[Alert], cfg: &Config, pal: &Palette) -> Vec<Bar> {
-    let gib = |kib: u64| format!("{:.1}", kib as f32 / 1048576.0);
+    // The memory behind zram only names its unit where that is another one.
+    let cost = |unit: &str| {
+        let z = s.zram.filter(|z| z.ratio > 0.0)?;
+        let (text, own) = amount(z.ram_kib, 2, cfg);
+        Some((if own == unit { text } else { format!("{text} {own}") }, z.ratio))
+    };
     let of = |system: &str| pal.status(alerts.iter().filter(|a| a.system == system).map(|a| a.level).max());
     let bar = |name: &str, unit, value, percent, color| Some(Bar { name: name.into(), unit, value, percent, color, zram: None });
     let one = |what: i32| match what {
-        1 => bar("MEM", "GI", gib(s.mem_used_kib), s.mem_percent(), of("MEM")),
+        1 => {
+            let (used, unit) = amount(s.mem_used_kib, 1, cfg);
+            bar("MEM", unit, used, s.mem_percent(), of("MEM"))
+        }
         2 => {
             let name = if s.swap_is_zram() { "ZRAM" } else { "SWAP" };
-            Some(Bar { zram: s.zram, ..bar(name, "GI", gib(s.swap_used_kib), s.swap_percent(), pal.green)? })
+            let (used, unit) = amount(s.swap_used_kib, 1, cfg);
+            Some(Bar { zram: cost(unit), ..bar(name, unit, used, s.swap_percent(), pal.green)? })
         }
         3 => s.battery.and_then(|b| bar("BAT", "WH", format!("{:.1}", b.energy_wh), b.percent.into(), of("ELEC"))),
         4 | 5 => s.disks.get(what as usize - 4).and_then(|d| {
@@ -1336,11 +1345,12 @@ fn bars(s: &Snapshot, alerts: &[Alert], cfg: &Config, pal: &Palette) -> Vec<Bar>
         7 | 8 => {
             let i = what as usize - 7;
             let g = s.gpus.get(i)?;
-            bar(&s.gpu_name(i), if g.on { "LOAD" } else { "STBY" }, String::new(), g.load.unwrap_or(0.0), of("GPU"))
+            bar(&s.gpu_title(i), if g.on { "LOAD" } else { "STBY" }, String::new(), g.load.unwrap_or(0.0), of("GPU"))
         }
         9 => s.zram.and_then(|z| {
             let percent = z.used_kib as f32 * 100.0 / z.total_kib.max(1) as f32;
-            Some(Bar { zram: s.zram, ..bar("ZRAM", "GI", gib(z.used_kib), percent, pal.green)? })
+            let (used, unit) = amount(z.used_kib, 1, cfg);
+            Some(Bar { zram: cost(unit), ..bar("ZRAM", unit, used, percent, pal.green)? })
         }),
         _ => None,
     };
@@ -1353,8 +1363,24 @@ fn disk_level(d: &Disk, alerts: &[Alert]) -> Option<Level> {
     alerts.iter().filter(about).map(|a| a.level).max()
 }
 
+/// An amount of memory and its unit. Little would read as 0.0 in the large
+/// unit, as if there were nothing, so it is told in the next smaller one.
+fn amount(kib: u64, digits: usize, cfg: &Config) -> (String, &'static str) {
+    let (step, [_, mega, giga]) = cfg.sizes();
+    let small = kib as f32 * 1024.0 / (step * step);
+    if kib > 0 && small.round() < 1000.0 { (format!("{small:.0}"), mega) } else { (format!("{:.digits$}", small / step), giga) }
+}
+
 fn disk_size(gib: f32, cfg: &Config) -> (f32, &'static str) {
-    if cfg.decimal_units { (gib * 1.073_741_8, "GB") } else { (gib, "GI") }
+    let (step, [.., giga]) = cfg.sizes();
+    (gib * (1024.0 / step).powi(3), giga)
+}
+
+/// Bytes per second as a number and its unit, without the "/S".
+fn speed(rate: u64, cfg: &Config) -> (String, &'static str) {
+    let (step, [kilo, mega, _]) = cfg.sizes();
+    let small = rate as f32 / step;
+    if small.round() < 1000.0 { (format!("{small:.0}"), kilo) } else { (format!("{:.1}", small / step), mega) }
 }
 
 #[cfg(test)]
@@ -1450,7 +1476,7 @@ mod tests {
                 status2: (i + 4) % 9,
                 status3: (i + 6) % 9,
                 clock_12h: i % 2 == 0,
-                decimal_units: i % 3 == 0,
+                units: i % 4,
                 theme: i % 5,
                 line_width: [100, 250, 50][i as usize / 4 % 3],
                 panel_border: i % 2 == 0,
@@ -1715,7 +1741,7 @@ mod tests {
         let mut s = demo::snapshot(Demo::Normal);
         let text = |s: &Snapshot| scene(s, VIEW).text;
         let t = text(&s);
-        assert!(t.contains("1 CPU") && t.contains("2 NVIDIA") && t.contains("3 INTEL"));
+        assert!(t.contains("1 CPU") && t.contains("2 NVIDIA GPU") && t.contains("3 INTEL GPU"));
         s.gpus[1].vendor = "NVIDIA";
         assert!(text(&s).contains("2 DGPU") && text(&s).contains("3 IGPU"));
         s.gpus.pop();
@@ -1768,6 +1794,55 @@ mod tests {
         (s.fans, s.fan_scales, s.fans_set) = (vec![Some(3200)], vec![4200], true);
         assert_eq!(Gauges::of(&s, &[], &cfg).columns(), 4);
         assert!(count(&s, "FANS SET") == 2 && count(&s, "4200") == 1);
+    }
+
+    #[test]
+    fn all_sizes_follow_the_unit() {
+        let mut s = demo::snapshot(Demo::Warning);
+        (s.rx_bps, s.tx_bps) = (12_300, 2_100_000);
+        let shown = |units| {
+            let out = configured(&s, VIEW, &Config { units, resource3: 9, ..Config::default() });
+            runs(&out).iter().map(|r| r.0.to_owned()).collect::<Vec<_>>()
+        };
+        // 13.5 GiB of memory, 2.1 GiB in zram that take 0.60 GiB, a disk of
+        // 359 GiB, and both speeds.
+        let cases: [(i32, &[&str], &str); 3] = [
+            (1, &["GI", "13.5", "2.1", "614 MI", "OF 359 GI", "12", "KI/S", "2.0", "MI/S"], "B"),
+            (2, &["GB", "13.5", "2.1", "614 MB", "OF 359 GB", "12", "KB/S", "2.0", "MB/S"], "I"),
+            (3, &["GB", "14.5", "2.3", "644 MB", "OF 385 GB", "12", "KB/S", "2.1", "MB/S"], "I"),
+        ];
+        for (units, wanted, other) in cases {
+            let shown = shown(units);
+            for w in wanted {
+                assert!(shown.iter().any(|t| t == w), "{w} with units {units}");
+            }
+            for prefix in ["K", "M", "G"] {
+                let wrong = format!("{prefix}{other}");
+                assert!(!shown.iter().any(|t| t.split([' ', '/']).any(|word| word == wrong)), "{wrong} with units {units}");
+            }
+        }
+    }
+
+    #[test]
+    fn little_memory_is_not_shown_as_none() {
+        let text = |kib, units| {
+            let (text, unit) = amount(kib, 1, &Config { units, ..Config::default() });
+            format!("{text} {unit}")
+        };
+        assert_eq!([1, 2, 3].map(|u| text(0, u)), ["0.0 GI", "0.0 GB", "0.0 GB"]);
+        assert_eq!([1, 2, 3].map(|u| text(7 << 10, u)), ["7 MI", "7 MB", "7 MB"]);
+        // Never more than three digits.
+        assert_eq!((text(1000 << 10, 2), text(999 << 10, 2)), ("1.0 GB".into(), "999 MB".into()));
+        assert_eq!((text(953 << 10, 3), text(954 << 10, 3)), ("999 MB".into(), "1.0 GB".into()));
+
+        // As read from a machine that had just begun to swap.
+        let mut s = demo::snapshot(Demo::Normal);
+        s.zram = Some(Zram { used_kib: 6800, total_kib: 15_553_180, ram_kib: 2168, ratio: 3.136 });
+        s.swap_used_kib = 8128;
+        s.quantize();
+        let out = configured(&s, VIEW, &Config { resource2: 9, units: 2, ..Config::default() });
+        let shown = runs(&out);
+        assert!(["7", "MB", "2", "3.1:1"].iter().all(|t| shown.iter().any(|r| r.0 == *t)));
     }
 
     #[test]

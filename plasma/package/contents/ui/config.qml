@@ -4,6 +4,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kquickcontrols as KQuickControls
+import org.kde.plasma.plasmoid
 import "ecam"
 
 ColumnLayout {
@@ -16,6 +17,11 @@ ColumnLayout {
     readonly property var above: typeof appearanceRoot !== "undefined" ? [appearanceRoot.parentLayout] : []
     property alias formLayout: pageLayout
 
+    /// The wallpaper that is being set up; none in the lock screen's settings.
+    readonly property Item wallpaper: typeof Plasmoid !== "undefined" ? Plasmoid.wallpaperGraphicsObject ?? null : null
+
+    property alias cfg_SharedSettings: sharedSettings.checked
+    property string cfg_SharedRevision
     property alias cfg_Displays: displays.currentIndex
     property alias cfg_Arrangement: arrangement.currentIndex
     property alias cfg_SwapDisplays: swapDisplays.checked
@@ -58,7 +64,9 @@ ColumnLayout {
     property alias cfg_Status3: status3.currentIndex
     property alias cfg_Clock12h: clock12h.checked
     property alias cfg_HiddenDisks: hiddenDisks.text
-    property alias cfg_DecimalUnits: decimalUnits.checked
+    property alias cfg_Units: units.value
+    property alias cfg_LockStyle: lockStyle.value
+    property alias cfg_LockSpeed: lockSpeed.value
     property alias cfg_Theme: theme.currentIndex
     property alias cfg_Background: background.currentIndex
     property alias cfg_ColorText: colorText.color
@@ -103,6 +111,36 @@ ColumnLayout {
     property alias cfg_PauseWhenCovered: pauseWhenCovered.checked
     property alias cfg_GpuReadings: gpuReadings.checked
     property alias cfg_Demo: demo.currentIndex
+
+    /// Plasma lists the default of each setting like another one.
+    readonly property var keys: wallpaperConfiguration?.keys().filter(key => !key.endsWith("Default")) ?? []
+
+    /// Whether the page differs from what the screens have in common.
+    function differs(shared) {
+        return Object.keys(shared).some(key => key !== "SharedRevision" && String(root["cfg_" + key]) !== String(shared[key]));
+    }
+    function takeShared() {
+        const shared = live.sharedSettings();
+        for (const key in shared) {
+            root["cfg_" + key] = shared[key];
+        }
+    }
+    /// Plasma calls this before it stores the settings. The latest change wins,
+    /// and the wallpapers pass it on among themselves.
+    function saveConfig() {
+        const shared = live.sharedSettings();
+        if (cfg_SharedSettings && (Object.keys(shared).length === 0 || differs(shared))) {
+            cfg_SharedRevision = String(Date.now());
+        }
+    }
+    Component.onCompleted: {
+        // A screen that gets its first ECAM starts with what the others have.
+        const fresh = keys.length > 0 && keys.every(
+            key => String(wallpaperConfiguration[key]) === String(wallpaperConfiguration[key + "Default"]));
+        if (fresh) {
+            takeShared();
+        }
+    }
 
     /// What the GPUs and disks are called, in the order the settings count them.
     function gpu(i) {
@@ -162,17 +200,22 @@ ColumnLayout {
     Item {
         id: frame
 
-        readonly property real factor: width / Screen.width
+        // The dialog may be on another screen than the one it is about.
+        readonly property size screen: root.wallpaper?.width > 0 ? Qt.size(root.wallpaper.width, root.wallpaper.height)
+                                                                 : Qt.size(Screen.width, Screen.height)
+        readonly property real factor: width / screen.width
 
         Layout.alignment: Qt.AlignHCenter
         Layout.topMargin: Kirigami.Units.largeSpacing
-        Layout.preferredWidth: Math.min(root.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 30)
-        Layout.preferredHeight: width * Screen.height / Screen.width
+        // A screen that stands upright would otherwise push everything else away.
+        Layout.preferredWidth: Math.min(root.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 30,
+                                        Kirigami.Units.gridUnit * 20 * screen.width / screen.height)
+        Layout.preferredHeight: width * screen.height / screen.width
         clip: true
 
         Item {
-            width: Screen.width
-            height: Screen.height
+            width: frame.screen.width
+            height: frame.screen.height
             scale: frame.factor
             transformOrigin: Item.TopLeft
 
@@ -186,10 +229,11 @@ ColumnLayout {
                 id: live
                 anchors.fill: parent
                 preview: true
+                standsFor: root.wallpaper
                 running: visible
                 settings: {
                     const values = {};
-                    for (const key of root.wallpaperConfiguration.keys()) {
+                    for (const key of root.keys) {
                         values[key] = root["cfg_" + key];
                     }
                     return values;
@@ -208,7 +252,7 @@ ColumnLayout {
             Layout.fillWidth: true
 
             Repeater {
-                model: ["Layout", "Gauges", "Pages", "Look", "Alerts", "Behaviour"]
+                model: ["Layout", "Gauges", "Pages", "Look", "Alerts", "Behaviour"].concat(root.wallpaper ? [] : ["Lock screen"])
                 delegate: QQC2.TabButton {
                     required property string modelData
                     text: modelData
@@ -219,7 +263,10 @@ ColumnLayout {
             icon.name: "edit-undo"
             text: "Defaults"
             onClicked: {
-                for (const key of root.wallpaperConfiguration.keys()) {
+                for (const key of root.keys) {
+                    if (key === "SharedRevision") {
+                        continue;
+                    }
                     const normal = root.wallpaperConfiguration[key + "Default"];
                     if (normal !== undefined && root["cfg_" + key] !== undefined) {
                         root["cfg_" + key] = normal;
@@ -243,10 +290,30 @@ ColumnLayout {
             id: pageLayout
             twinFormLayouts: root.above
 
+            QQC2.CheckBox {
+                id: sharedSettings
+                Kirigami.FormData.label: "Several screens:"
+                text: "Same settings on all screens"
+                // The others may have changed while this screen went its own way.
+                onToggled: if (checked) root.takeShared()
+            }
+            QQC2.Label {
+                text: "This tab and the page stay each screen's own."
+                font: Kirigami.Theme.smallFont
+                opacity: 0.7
+            }
             QQC2.ComboBox {
                 id: displays
                 Kirigami.FormData.label: "Show:"
-                model: ["Both displays", "Gauges and messages", "System pages"]
+                model: ["Both displays", "Gauges and messages", "System pages", "Automatic: spread over the screens"]
+            }
+            QQC2.Label {
+                visible: displays.currentIndex === 3
+                text: "Alone, a screen shows both. Otherwise the main screen shows the gauges, and the others a system page each, from left to right."
+                font: Kirigami.Theme.smallFont
+                opacity: 0.7
+                wrapMode: Text.Wrap
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 20
             }
             QQC2.ComboBox {
                 id: arrangement
@@ -493,10 +560,6 @@ ColumnLayout {
                 id: hiddenDisks
                 Kirigami.FormData.label: "Hide:"
                 placeholderText: "Names as shown, e.g. ROOT, DATA"
-            }
-            QQC2.CheckBox {
-                id: decimalUnits
-                text: "Sizes in GB instead of GiB"
             }
         }
         Kirigami.FormLayout {
@@ -770,10 +833,40 @@ ColumnLayout {
                 id: gpuReadings
                 text: "Read NVIDIA load and temperature (uses about 22 MB more memory)"
             }
+            Choice {
+                id: units
+                Kirigami.FormData.label: "Units:"
+                model: ["As in Plasma (" + (["IEC", "JEDEC", "Metric"][live.plasmaUnits - 1] ?? "IEC") + ")",
+                    "IEC: 1 GiB = 1024 MiB", "JEDEC: 1 GB = 1024 MB", "Metric: 1 GB = 1000 MB"]
+            }
             QQC2.ComboBox {
                 id: demo
                 Kirigami.FormData.label: "Show:"
                 model: ["This computer", "Demo: normal", "Demo: caution", "Demo: warning"]
+            }
+        }
+        // Only in the settings of the lock screen.
+        Kirigami.FormLayout {
+            id: pageLock
+            twinFormLayouts: root.above
+
+            Choice {
+                id: lockStyle
+                Kirigami.FormData.label: "Opening:"
+                model: ["Glide: the clock moves up to the login", "Clock only: the gauges come with the login", "Page change: a hard cut with a self test"]
+            }
+            Number {
+                id: lockSpeed
+                Kirigami.FormData.label: "Movement:"
+                enabled: lockStyle.value !== 2
+                from: 150
+                to: 1500
+                stepSize: 50
+                unit: " ms"
+            }
+            QQC2.Label {
+                text: "These need ECAM's lock screen to be installed, see the README."
+                font: Kirigami.Theme.smallFont
             }
         }
     }

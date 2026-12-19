@@ -28,7 +28,8 @@ qt_add_qml_module(ecamplugin
     SOURCES
         plasma/plugin/ecam.h
         plasma/plugin/ecamdisplay.cpp plasma/plugin/ecamdisplay.h
-        plasma/plugin/ecamsource.cpp plasma/plugin/ecamsource.h)
+        plasma/plugin/ecamsource.cpp plasma/plugin/ecamsource.h
+        plasma/plugin/ecamtext.cpp plasma/plugin/ecamtext.h)
 set_source_files_properties(plasma/package/contents/fonts/B612Mono-Regular.ttf PROPERTIES QT_RESOURCE_ALIAS B612Mono-Regular.ttf)
 qt_add_resources(ecamplugin ecam_font PREFIX /ecam FILES plasma/package/contents/fonts/B612Mono-Regular.ttf)
 target_include_directories(ecamplugin PRIVATE plasma/plugin)
@@ -53,6 +54,21 @@ add_custom_target(package_dir ALL
 add_custom_target(install-user
     COMMAND sh -c "kpackagetool6 -t Plasma/Wallpaper -u '${ecam_package}' || kpackagetool6 -t Plasma/Wallpaper -i '${ecam_package}'"
     DEPENDS package_dir VERBATIM)
+
+# The lock screen, which is optional: `install-lockscreen` and `remove-lockscreen`.
+set(ecam_lockscreen ${CMAKE_BINARY_DIR}/lockscreen)
+add_custom_target(lockscreen_dir ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${ecam_lockscreen}
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/plasma/lockscreen/metadata.json ${ecam_lockscreen}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plasma/lockscreen/contents ${ecam_lockscreen}/contents
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plasma/package/contents/fonts ${ecam_lockscreen}/contents/fonts
+    VERBATIM)
+add_custom_target(install-lockscreen
+    COMMAND ${CMAKE_SOURCE_DIR}/plasma/lockscreen/setup.sh install ${ecam_lockscreen}
+    DEPENDS lockscreen_dir VERBATIM)
+add_dependencies(install-lockscreen install-user)
+add_custom_target(remove-lockscreen
+    COMMAND ${CMAKE_SOURCE_DIR}/plasma/lockscreen/setup.sh remove VERBATIM)
 
 # For distribution packages.
 install(DIRECTORY ${ecam_package}/ DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma/wallpapers/io.github.kyr4l.ecam)

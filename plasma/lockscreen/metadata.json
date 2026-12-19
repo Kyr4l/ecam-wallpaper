@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "Plasma/Shell",
+    "KPlugin": {
+        "Description": "ECAM lock screen; everything else is Plasma's own",
+        "Icon": "system-lock-screen",
+        "Id": "io.github.kyr4l.ecam.lock",
+        "Name": "ECAM lock screen",
+        "Version": "0.1.0"
+    },
+    "X-Plasma-APIVersion": "2"
+}
