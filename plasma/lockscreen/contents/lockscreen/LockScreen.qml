@@ -227,7 +227,11 @@ Item {
         id: idle
         interval: PasswordSync.password ? 60000 : 10000
         onTriggered: {
-            if (!root.confirmUnlock) {
+            if (leaving.item?.busy) {
+                // Stays in view, but not what was typed.
+                root.clear();
+                restart();
+            } else if (!root.confirmUnlock) {
                 root.sleep();
             }
         }
@@ -722,8 +726,8 @@ Item {
                         width: parent.width
                         spacing: 10 * panel.u
                         // Keeps its height while the question is there.
-                        opacity: root.confirming ? 0 : 1
-                        enabled: !root.confirming
+                        opacity: root.confirming || leaving.item?.busy ? 0 : 1
+                        enabled: opacity > 0
 
                         Key {
                             unit: panel.u
@@ -777,6 +781,29 @@ Item {
                         text: root.confirming === "restart" ? "RESTART? ALL APPS CLOSE" : "SHUT DOWN? ALL APPS CLOSE"
                     }
 
+                    Loader {
+                        id: leaving
+                        width: parent.width
+                        source: "Leaving.qml"
+                        onLoaded: item.unit = Qt.binding(() => panel.u)
+
+                        Connections {
+                            target: leaving.item
+                            ignoreUnknownSignals: true
+
+                            function onEnded(message) {
+                                root.notification = "";
+                                root.tell(message);
+                                forget.restart();
+                            }
+
+                            function onUsed() {
+                                root.wake();
+                                password.forceActiveFocus();
+                            }
+                        }
+                    }
+
                     Row {
                         anchors.right: parent.right
                         spacing: 10 * panel.u
@@ -799,7 +826,9 @@ Item {
                             // Plasma's own question would open behind the lock screen.
                             onClicked: {
                                 const restart = root.confirming === "restart";
+                                leaving.item?.begin(root.confirming);
                                 root.confirming = "";
+                                root.wake();
                                 password.forceActiveFocus();
                                 if (restart) {
                                     session.requestReboot(SessionManagement.ConfirmationMode.Skip);

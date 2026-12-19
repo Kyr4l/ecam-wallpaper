@@ -756,7 +756,9 @@ impl Scene {
                 break;
             }
             let c = self.pal.status(Some(a.level));
-            self.underlined(PAD, y(row), 20.0, c, a.system);
+            if !a.continues(i.checked_sub(1).map(|before| shown[before])) {
+                self.underlined(PAD, y(row), 20.0, c, a.system);
+            }
             let used = a.system.len() + 1;
             self.label(Left, PAD + used as f32 * LETTER, y(row), 20.0, c, &clip(&a.message, letters - used));
             row += 1;
@@ -1884,6 +1886,19 @@ mod tests {
         let mut out = Scene::default();
         out.build(None, &[], &Config::default(), VIEW);
         assert!(out.text.is_empty() && !out.vertices.is_empty());
+    }
+
+    #[test]
+    fn a_system_is_named_once_per_level() {
+        let alert = |level, message: &str| Alert { level, system: "SVC", message: message.into(), actions: vec![], page: Page::System };
+        let (red, amber) = (Level::Warning, Level::Caution);
+        let mut out = Scene::default();
+        let alerts = [alert(red, "FIRST"), alert(amber, "SECOND"), alert(amber, "THIRD")];
+        out.build(Some(&demo::snapshot(Demo::Normal)), &alerts, &Config::default(), VIEW);
+        assert_eq!(runs(&out).iter().filter(|r| r.0 == "SVC").count(), 2);
+        // Still below each other.
+        let x = |text| runs(&out).iter().find(|r| r.0 == text).map(|r| r.3.x).unwrap();
+        assert_eq!(x("SECOND"), x("THIRD"));
     }
 
     #[test]

@@ -1,2 +1,3 @@
 singleton PasswordSync 1.0 PasswordSync.qml
 singleton Look 1.0 Look.qml
+singleton Leave 1.0 Leave.qml

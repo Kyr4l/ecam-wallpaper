@@ -500,7 +500,9 @@ impl Painter<'_> {
                 break;
             }
             let c = if a.level == Level::Warning { pal.red } else { pal.amber };
-            self.s.underlined(14.0, y(row), 12.0, c, a.system);
+            if !a.continues(i.checked_sub(1).map(|before| shown[before])) {
+                self.s.underlined(14.0, y(row), 12.0, c, a.system);
+            }
             let used = a.system.len() + 1;
             self.s.label(Left, 14.0 + used as f32 * ADVANCE * 12.0, y(row), 12.0, c, &clip(&a.message, 28 - used));
             row += 1;

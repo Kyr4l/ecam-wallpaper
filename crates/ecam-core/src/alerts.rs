@@ -19,7 +19,7 @@ pub enum Page {
     Storage,
 }
 
-/// A blue line. Display only for now; `kind` lets a front end act on it later.
+/// A blue line, which goes away once it is done, as on the A320. Display only for now; `kind` lets a front end act on it later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Action {
     pub kind: ActionKind,
@@ -123,6 +123,13 @@ pub struct Monitor {
     vpn: VpnWatch,
 }
 
+impl Alert {
+    /// Whether this one goes under the title of the one before, as on the A320.
+    pub(crate) fn continues(&self, before: Option<&Alert>) -> bool {
+        before.is_some_and(|b| (b.system, b.level) == (self.system, self.level))
+    }
+}
+
 impl Monitor {
     /// To be called before an update that brings no new reading, only other
     /// facts or settings: alerts wait for several readings, not for several calls.
@@ -143,10 +150,14 @@ impl Monitor {
         };
         use Level::*;
 
+        // Nothing to do where it is on already, or where there are no profiles.
+        let can_save = !matches!(s.profile, None | Some(Profile::Saver));
+
         let limit = if s.cpu_temp_limit > 0.0 { s.cpu_temp_limit } else { 100.0 };
         let cpu = s.cpu_temp.unwrap_or(0.0);
         if self.cpu_hot.above(cpu, limit - cfg.cpu_margin as f32, limit - cfg.cpu_margin as f32 - 5.0, 3) && cfg.alert_cpu {
-            push(Warning, "CPU", "OVERHEAT".into(), &[SAVER, manual("CPU LOAD", "REDUCE")], Page::Engine);
+            let todo = &[SAVER, manual("CPU LOAD", "REDUCE")];
+            push(Warning, "CPU", "OVERHEAT".into(), &todo[usize::from(!can_save)..], Page::Engine);
         }
 
         self.gpu_hot.resize(s.gpus.len(), Latch::default());
@@ -174,10 +185,7 @@ impl Monitor {
             let level = if s.on_battery() { f32::from(b.percent) } else { 100.0 };
             let critical = self.bat_critical.below(level, cfg.battery_critical as f32, cfg.battery_critical as f32 + 3.0, 1);
             let low = self.bat_low.below(level, cfg.battery_low as f32, cfg.battery_low as f32 + 3.0, 1);
-            let todo: &[Action] = match s.profile {
-                None | Some(Profile::Saver) => &[manual("EXT PWR", "CONNECT")],
-                _ => &[manual("EXT PWR", "CONNECT"), SAVER],
-            };
+            let todo = &[manual("EXT PWR", "CONNECT"), SAVER][..1 + usize::from(can_save)];
             if critical {
                 push(Warning, "ELEC", "BAT EMERGENCY".into(), todo, Page::Elec);
             } else if low {
@@ -338,6 +346,23 @@ mod tests {
         assert_eq!(a[0].level, Level::Warning);
         set(&mut s, 4, Charge::Charging);
         assert!(m.update(&s, &Config::default()).is_empty());
+    }
+
+    #[test]
+    fn what_is_done_is_not_asked_for() {
+        let (mut m, mut s) = (Monitor::default(), base());
+        s.cpu_temp = Some(99.0);
+        let b = s.battery.as_mut().unwrap();
+        (b.percent, b.charge) = (14, Charge::Discharging);
+        for _ in 0..3 {
+            m.update(&s, &Config::default());
+        }
+        for (profile, asked) in [(Some(Profile::Balanced), 2), (Some(Profile::Saver), 0), (None, 0)] {
+            s.profile = profile;
+            let alerts = m.update(&s, &Config::default());
+            assert!(alerts.len() == 2 && alerts.iter().all(|a| !a.actions.is_empty()));
+            assert_eq!(alerts.iter().filter(|a| a.actions.contains(&SAVER)).count(), asked);
+        }
     }
 
     #[test]

@@ -1,7 +1,9 @@
 import QtQuick
 import QtTest
 import org.kde.plasma.private.sessions
+import org.kde.plasma.workspace.dbus
 import org.kde.plasma.workspace.keyboardlayout as Keyboards
+import "../contents/lockscreen"
 
 // Runs the lock screen against a made-up authenticator; see the README.
 Item {
@@ -66,6 +68,11 @@ Item {
             authenticator.answers = [];
             configure(0, 60);
             Calls.list = [];
+            Bus.closing = false;
+            Bus.refuses = false;
+            Bus.calls = [];
+            Leave.wanted = "";
+            Leave.forced = false;
             loader.active = true;
             lock = loader.item;
             verify(lock, "the lock screen loads");
@@ -104,6 +111,10 @@ Item {
         function press(text) {
             const key = find(lock, text);
             verify(key, text + " exists");
+            if (isPolishScheduled(key.parent)) {
+                // Keys that have just appeared are not in their place yet.
+                waitForItemPolished(key.parent);
+            }
             mouseClick(key);
         }
 
@@ -203,11 +214,78 @@ Item {
             press("CANCEL");
             press("RESTART");
             press("CONFIRM");
+            Leave.end("");
             press("SHUT DOWN");
             press("CONFIRM");
+            Leave.end("");
             press("SLEEP");
             // 1 skips Plasma's own question, which would open behind this.
             compare(Calls.list, ["reboot 1", "shutdown 1", "suspend"]);
+        }
+
+        function shows(text) {
+            const look = item => item.visible && (String(item.text ?? "").includes(text) || Array.from(item.children).some(look));
+            return look(lock);
+        }
+
+        function test_shutdown_tells_what_it_waits_for() {
+            lock.wake();
+            settled();
+            press("SHUT DOWN");
+            press("CONFIRM");
+            Bus.closing = true;
+            verify(shows("SHUTTING DOWN") && !shows("AN APP HAS NOT CLOSED"));
+            // Not a second time: Plasma would ignore it.
+            mouseClick(find(lock, "SHUT DOWN"));
+            compare(lock.confirming, "");
+            Leave.seconds = 15;
+            verify(shows("AN APP HAS NOT CLOSED") && shows("OR WAIT 1:45"));
+            // One can still unlock.
+            type("a");
+            keyClick(Qt.Key_Return);
+            compare(authenticator.answers, ["a"]);
+            // Someone said no.
+            Bus.closing = false;
+            verify(shows("CANCELLED") && !shows("AN APP HAS NOT CLOSED"));
+            compare(Calls.list, ["shutdown 1"]);
+            compare(Bus.calls, []);
+        }
+
+        function test_force_asks_first_data() {
+            return [{ tag: "SHUT DOWN", call: "PowerOff false" }, { tag: "RESTART", call: "Reboot false" }];
+        }
+
+        function test_force_asks_first(data) {
+            lock.wake();
+            settled();
+            press(data.tag);
+            press("CONFIRM");
+            Bus.closing = true;
+            Leave.seconds = 15;
+            press(data.tag + " NOW");
+            verify(shows("UNSAVED WORK IS LOST"));
+            press("BACK");
+            press(data.tag + " NOW");
+            compare(Bus.calls, []);
+            Bus.refuses = true;
+            press("FORCE");
+            verify(shows("REFUSED") && shows("AN APP HAS NOT CLOSED"));
+            Bus.refuses = false;
+            press(data.tag + " NOW");
+            press("FORCE");
+            compare(Bus.calls, [data.call, data.call]);
+            // The session goes away now, which is no refusal.
+            Bus.closing = false;
+            verify(!shows("CANCELLED"));
+        }
+
+        function test_shutdown_from_elsewhere_cannot_be_forced() {
+            Bus.closing = true;
+            lock.wake();
+            settled();
+            verify(shows("SESSION IS CLOSING"));
+            Leave.seconds = 15;
+            verify(shows("UNLOCK TO ANSWER IT") && !shows(" NOW"));
         }
 
         function test_virtual_keyboard_is_only_offered_if_there_is_one() {
