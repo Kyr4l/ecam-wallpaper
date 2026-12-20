@@ -5,6 +5,22 @@ real state of the machine and reports cautions and warnings.
 
 Not affiliated with Airbus, and not for use in an aircraft.
 
+![The desktop: engines and messages on the left, the system overview on the right](docs/screenshots/desktop.png)
+
+The left display shows the engines (CPU and GPUs), power, memory and battery, with
+warnings and cautions below them, and memos beside those. The right display shows an
+overview of the system, or one page of it.
+
+| A caution | A warning |
+| --- | --- |
+| ![The battery is low and a service has failed: cautions with what to do](docs/screenshots/caution.png) | ![A warning in red](docs/screenshots/warning.png) |
+| **The electrical page** | **The CPU page** |
+| ![Battery, external power and the main bus](docs/screenshots/electrical.png) | ![Load, temperature and clock of every core](docs/screenshots/cpu.png) |
+| **The login screen** (the lock screen looks the same) | **The splash screen** |
+| ![A large clock, the gauges, and the login](docs/screenshots/login.png) | ![SELF TEST IN PROGRESS, with a status line below](docs/screenshots/splash.png) |
+
+The screenshots of the desktop show ECAM's demo readings.
+
 ## Install on Plasma
 
 Needs Rust, CMake, Ninja, a C++20 compiler and Qt 6.7+ with its Quick headers.
@@ -89,6 +105,57 @@ which lock screen to use in `~/.config/systemd/user/plasma-kwin_wayland.service.
 Programs started by a global shortcut inherit that, so restart the desktop with
 `systemctl --user restart plasma-plasmashell`, not by typing `plasmashell`.
 
+### Login screen (SDDM)
+
+The login screen after booting can look and move like the lock screen. It adds a
+list of users, a field for other names, and the session where there are several.
+This makes an archive of it, `build/ecam-sddm.tar.gz`:
+
+    cmake --build build --target sddm-theme
+
+In *System Settings*, *Colors & Themes*, *Login Screen (SDDM)*, choose *Install From
+File...*, pick the archive, then select *ECAM* and apply. To go back, select another theme there.
+To see it without logging out:
+`sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/ecam`. Close that with
+Alt+F4; nobody is logged in by it, and it has no power keys.
+
+Its settings are listed in `plasma/sddm/theme.conf`, and those of the lock screen
+have the same names. Put your own into `plasma/sddm/theme.conf.user`, below a line
+`[General]`, then make and install the archive again. Git ignores that file, but
+the archive contains it. A picture must be one that every user can read.
+
+Without ECAM's plugin, for example after a Qt upgrade, the login still works, but
+shows no gauges. `Gauges=false` turns them off.
+
+If the login screen itself should ever fail, choose another theme on a text console
+(Ctrl+Alt+F3), and restart it:
+
+    sudo sed -i 's/^Current=ecam$/Current=breeze/' /etc/sddm.conf.d/kde_settings.conf
+    sudo systemctl restart display-manager
+
+### Splash screen
+
+Between the login and the desktop, every monitor can show the self test of an Airbus
+display. There are three to choose from:
+
+- *ECAM*: below it a status line as on the lower display, with a chronometer since
+  the login, the time, and what is still starting.
+- *ECAM start memo*: a memo of what has started, as the take-off memo: cyan is
+  still to come, green is done.
+- *ECAM self test*: the self test and nothing else; nothing on it moves.
+
+    cmake --build build --target install-splash
+
+Then choose one in *System Settings*, *Colors & Themes*, *Splash Screen*. To see one at
+once, for a few seconds: `ksplashqml --test io.github.kyr4l.ecam.splash` (or
+`.splash.memo`, `.splash.plain`).
+
+Plasma tells a splash screen only how many parts have started, not which, and most of
+them start at once; the desktop, which takes longest, ends it. So there is no
+progress bar. The 40 seconds are real: Plasma's systemd service ends any splash
+screen after that time. To remove them, choose another one there, then
+`kpackagetool6 -t Plasma/LookAndFeel -r` with each of the three names.
+
 ## Install on Android
 
 Needs Android 11 or later on a 64-bit ARM phone. To build: the Android SDK
@@ -120,11 +187,15 @@ storage and network instead.
 - `plasma/plugin`: Qt Quick item that draws the core's output; D-Bus listeners.
 - `plasma/package`: the Plasma wallpaper and its settings page.
 - `plasma/lockscreen`: the looks of the lock screen, its setup and its tests.
+- `plasma/sddm`: the login screen, which shares files with the lock screen.
+- `plasma/splash`: the three splash screens, which share files with the lock screen, too.
 
 ## Develop
 
     cargo test
     cd plasma/lockscreen/tests && QT_QPA_PLATFORM=offscreen qmltestrunner6 -import mocks
+    cd plasma/sddm/tests && QT_QPA_PLATFORM=offscreen qmltestrunner6  # tests build/sddm
+    cd plasma/splash/tests && QT_QPA_PLATFORM=offscreen qmltestrunner6  # tests build/splash
     cargo run --release --example dump -- caution > caution.svg
     cargo run --release --example dump -- bench 40
 

@@ -7,6 +7,7 @@
 *.keystore
 
 # Local settings and editor files
+/plasma/sddm/theme.conf.user
 .env
 .claude/settings.local.json
 .idea/

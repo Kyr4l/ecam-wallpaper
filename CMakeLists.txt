@@ -42,7 +42,6 @@ target_link_options(ecamplugin PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 # user's home folder, so installing needs no root.
 set(ecam_package ${CMAKE_BINARY_DIR}/package)
 add_custom_target(package_dir ALL
-    COMMAND ${CMAKE_COMMAND} -E rm -rf ${ecam_package}
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plasma/package ${ecam_package}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${ecam_package}/contents/ui/ecam
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:ecamplugin> ${CMAKE_BINARY_DIR}/qml/io/github/kyr4l/ecam/qmldir ${ecam_package}/contents/ui/ecam
@@ -70,5 +69,64 @@ add_dependencies(install-lockscreen install-user)
 add_custom_target(remove-lockscreen
     COMMAND ${CMAKE_SOURCE_DIR}/plasma/lockscreen/setup.sh remove VERBATIM)
 
+# The login screen for SDDM, which is optional, too. It looks like the lock screen,
+# and takes the files for that from there.
+set(ecam_sddm ${CMAKE_BINARY_DIR}/sddm)
+set(ecam_shared_qml Clock.qml Key.qml Label.qml Look.qml Opening.qml Part.qml)
+list(TRANSFORM ecam_shared_qml PREPEND ${CMAKE_SOURCE_DIR}/plasma/lockscreen/contents/lockscreen/)
+set(ecam_sddm_top metadata.desktop theme.conf preview.png)
+list(TRANSFORM ecam_sddm_top PREPEND ${CMAKE_SOURCE_DIR}/plasma/sddm/)
+# Someone's own settings, if there are any.
+file(GLOB ecam_sddm_user CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/plasma/sddm/theme.conf.user)
+add_custom_target(sddm_dir ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plasma/sddm/ui ${ecam_sddm}/ui
+    COMMAND ${CMAKE_COMMAND} -E copy ${ecam_shared_qml} ${CMAKE_SOURCE_DIR}/plasma/package/contents/ui/Backdrop.qml ${ecam_sddm}/ui
+    COMMAND ${CMAKE_COMMAND} -E copy ${ecam_sddm_top} ${ecam_sddm_user} ${ecam_sddm}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plasma/package/contents/fonts ${ecam_sddm}/fonts
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${ecam_package}/contents/ui/ecam ${ecam_sddm}/ui/ecam
+    VERBATIM)
+add_dependencies(sddm_dir package_dir)
+
+# The same as an archive, which System Settings can install. SDDM needs its themes
+# in a system folder, and the settings page has the means to put them there.
+add_custom_target(sddm-theme
+    COMMAND tar -C ${CMAKE_BINARY_DIR} --transform=s,^sddm,ecam, --sort=name --owner=0 --group=0 --numeric-owner
+        --mode=u=rwX,go=rX -czf ${CMAKE_BINARY_DIR}/ecam-sddm.tar.gz sddm
+    COMMAND ${CMAKE_COMMAND} -E echo "Install this in System Settings: ${CMAKE_BINARY_DIR}/ecam-sddm.tar.gz"
+    DEPENDS sddm_dir VERBATIM)
+
+# The splash screens between login and desktop, optional as well: `install-splash`.
+# Each style is one of its own, as System Settings chooses among them.
+set(ecam_splash ${CMAKE_BINARY_DIR}/splash)
+set(ecam_splash_shared Label.qml Look.qml)
+list(TRANSFORM ecam_splash_shared PREPEND ${CMAKE_SOURCE_DIR}/plasma/lockscreen/contents/lockscreen/)
+set(ecam_splash_styles status memo plain)
+set(ecam_splash_make)
+set(ecam_splash_install)
+foreach(style IN LISTS ecam_splash_styles)
+    set(from ${CMAKE_SOURCE_DIR}/plasma/splash/${style})
+    set(to ${ecam_splash}/${style})
+    # The usual one is called ECAM, and has the shortest id.
+    set(id io.github.kyr4l.ecam.splash.${style})
+    if(style STREQUAL "status")
+        set(id io.github.kyr4l.ecam.splash)
+    endif()
+    list(APPEND ecam_splash_make
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plasma/splash/contents ${to}/contents
+        COMMAND ${CMAKE_COMMAND} -E copy ${from}/metadata.json ${to}
+        COMMAND ${CMAKE_COMMAND} -E copy ${from}/Splash.qml ${ecam_splash_shared} ${to}/contents/splash
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${to}/contents/previews
+        COMMAND ${CMAKE_COMMAND} -E copy ${from}/splash.png ${to}/contents/previews
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plasma/package/contents/fonts ${to}/contents/fonts)
+    list(APPEND ecam_splash_install
+        COMMAND sh -c "kpackagetool6 -t Plasma/LookAndFeel -u '${to}' || kpackagetool6 -t Plasma/LookAndFeel -i '${to}'")
+    install(DIRECTORY ${to}/ DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma/look-and-feel/${id})
+endforeach()
+add_custom_target(splash_dir ALL ${ecam_splash_make} VERBATIM)
+add_custom_target(install-splash ${ecam_splash_install}
+    COMMAND ${CMAKE_COMMAND} -E echo "Now choose one in System Settings, Colors & Themes, Splash Screen."
+    DEPENDS splash_dir VERBATIM)
+
 # For distribution packages.
 install(DIRECTORY ${ecam_package}/ DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma/wallpapers/io.github.kyr4l.ecam)
+install(DIRECTORY ${ecam_sddm}/ DESTINATION ${CMAKE_INSTALL_DATADIR}/sddm/themes/ecam)

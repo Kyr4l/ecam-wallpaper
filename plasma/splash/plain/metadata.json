@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Description": "Airbus-style self test, and nothing else",
+        "Icon": "preferences-system-splash",
+        "Id": "io.github.kyr4l.ecam.splash.plain",
+        "Name": "ECAM self test",
+        "Version": "0.1.0"
+    },
+    "X-Plasma-APIVersion": "2"
+}

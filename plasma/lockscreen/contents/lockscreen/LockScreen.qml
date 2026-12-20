@@ -28,12 +28,10 @@ Item {
 
     /// Whether the login is shown, or on its way. Otherwise there is the clock.
     property bool awake: false
-    /// How far the clock has moved up, from 0 to 1.
-    property real arrived: 0
-    /// How far the login has appeared: milliseconds since its first part began.
-    property real shown: 0
-    /// Whether the display pretends to test itself, as a real one does.
-    property bool testing: false
+    readonly property alias arrived: move.arrived
+    readonly property alias shown: move.shown
+    readonly property alias testing: move.testing
+    readonly property alias allShown: move.allShown
     /// Replaced by the tests.
     property var leave: () => Qt.quit()
     /// Set once unlocking worked without asking for anything, such as for users
@@ -55,11 +53,6 @@ Item {
     readonly property var ecam: wallpaper && wallpaper.lockProgress !== undefined ? wallpaper : null
     /// 0 the clock glides up, 1 only a clock at first, 2 a hard page change.
     readonly property int style: ecam?.configuration.LockStyle ?? 1
-    /// How long the clock moves; not at all where Plasma's animations are off.
-    readonly property real speed: style === 2 || Kirigami.Units.longDuration <= 1 ? 0 : Math.max(0, Math.min(5000, ecam?.configuration.LockSpeed ?? 450))
-    readonly property real partTakes: speed * 0.6
-    readonly property real allShown: speed > 0 ? partTakes + 180 : 1
-
     readonly property bool upright: height > width
     /// Sizes are those on a screen of 1600 by 900.
     readonly property real unit: upright ? Math.min(width / 800, height / 1800) : Math.min(width / 1600, height / 900)
@@ -70,17 +63,7 @@ Item {
             awake = true;
             Window.window?.requestActivate();
             password.forceActiveFocus();
-            closing.stop();
-            if (speed > 0) {
-                opening.restart();
-            } else {
-                arrived = 1;
-                shown = allShown;
-                if (style === 2 && Kirigami.Units.longDuration > 1) {
-                    testing = true;
-                    test.restart();
-                }
-            }
+            move.open();
         }
         idle.restart();
     }
@@ -89,14 +72,7 @@ Item {
     function hide() {
         if (awake) {
             awake = false;
-            opening.stop();
-            testing = false;
-            if (speed > 0) {
-                closing.restart();
-            } else {
-                arrived = 0;
-                shown = 0;
-            }
+            move.close();
         }
         hover.from = null;
         confirming = "";
@@ -269,60 +245,12 @@ Item {
         }
     }
 
-    // The text passes the rule and the fields, so those wait until it is through,
-    // and are gone before it comes back.
-    ParallelAnimation {
-        id: opening
-
-        NumberAnimation {
-            target: root
-            property: "arrived"
-            to: 1
-            duration: root.speed
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [0.3, 0, 0.1, 1, 1, 1]
-        }
-        SequentialAnimation {
-            PauseAnimation {
-                duration: root.speed * 0.6
-            }
-            NumberAnimation {
-                target: root
-                property: "shown"
-                to: root.allShown
-                duration: root.allShown
-            }
-        }
-    }
-
-    ParallelAnimation {
-        id: closing
-
-        NumberAnimation {
-            target: root
-            property: "shown"
-            to: 0
-            duration: root.speed * 0.25
-        }
-        SequentialAnimation {
-            PauseAnimation {
-                duration: root.speed * 0.2
-            }
-            NumberAnimation {
-                target: root
-                property: "arrived"
-                to: 0
-                duration: root.speed
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [0.3, 0, 0.1, 1, 1, 1]
-            }
-        }
-    }
-
-    Timer {
-        id: test
-        interval: 650
-        onTriggered: root.testing = false
+    Opening {
+        id: move
+        style: root.style
+        duration: root.ecam?.configuration.LockSpeed ?? 450
+        // Not at all where Plasma's animations are off.
+        still: Kirigami.Units.longDuration <= 1
     }
 
     Binding {
@@ -403,54 +331,16 @@ Item {
             trackSeconds: time.seconds && time.visible
         }
 
-        Item {
+        Clock {
             id: time
-
-            readonly property bool seconds: root.ecam?.configuration.ClockSeconds ?? false
-            readonly property string minutes: root.ecam?.configuration.Clock12h ? "h:mm AP" : Qt.locale().timeFormat(Locale.ShortFormat)
-            readonly property string format: seconds ? minutes.replace("mm", "mm:ss") : minutes
-            readonly property var parts: Qt.formatTime(now.dateTime, format).toUpperCase().split(/(:)/)
-
             width: parent.width
-            y: panel.between(230, 120) * panel.u
-            height: 190 * panel.u
-            scale: panel.between(panel.alone ? 1.2 : 1, 0.42)
-            transformOrigin: Item.Top
+            unit: panel.u
+            arrived: root.arrived
+            alone: panel.alone
+            dateTime: now.dateTime
+            seconds: root.ecam?.configuration.ClockSeconds ?? false
+            twelve: root.ecam?.configuration.Clock12h ?? false
             visible: config.alwaysShowClock && (!config.hideClockWhenIdle || root.arrived > 0)
-
-            Row {
-                anchors.centerIn: parent
-                scale: Math.min(1, parent.width / width)
-
-                Repeater {
-                    model: time.parts
-
-                    Label {
-                        required property string modelData
-
-                        size: 190 * panel.u
-                        color: Look.green
-                        text: modelData
-                        // The font has its colon at the left of the space it takes.
-                        transform: Translate {
-                            x: modelData === ":" ? 32 * panel.u : 0
-                        }
-                    }
-                }
-            }
-        }
-
-        Label {
-            width: parent.width
-            y: panel.between(panel.alone ? 490 : 470, 208) * panel.u
-            horizontalAlignment: Text.AlignHCenter
-            size: 32 * panel.u
-            scale: panel.between(1, 0.75)
-            transformOrigin: Item.Top
-            visible: time.visible
-            color: Look.cyan
-            // Like everything else here, in English.
-            text: now.dateTime.toLocaleDateString(Qt.locale("en_GB"), "ddd dd MMM yyyy").toUpperCase()
         }
 
         Label {
@@ -936,8 +826,8 @@ Item {
     component Step: Part {
         width: rows.width
         elapsed: root.shown
-        takes: root.partTakes
-        rise: root.speed > 0 ? 24 * panel.u : 0
+        takes: move.partTakes
+        rise: move.speed > 0 ? 24 * panel.u : 0
     }
 
     // While the login is hidden, a click only brings it back.

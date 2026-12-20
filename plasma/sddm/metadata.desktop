@@ -1,0 +1,12 @@
+[SddmGreeterTheme]
+Name=ECAM
+Description=Airbus-style login screen with the state of the machine
+Author=Kyr4l
+Type=sddm-theme
+Version=0.1.0
+Screenshot=preview.png
+MainScript=ui/Main.qml
+ConfigFile=theme.conf
+Theme-Id=ecam
+Theme-API=2.0
+QtVersion=6

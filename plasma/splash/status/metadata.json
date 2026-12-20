@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Description": "Airbus-style self test, with a chronometer and what is still starting",
+        "Icon": "preferences-system-splash",
+        "Id": "io.github.kyr4l.ecam.splash",
+        "Name": "ECAM",
+        "Version": "0.1.0"
+    },
+    "X-Plasma-APIVersion": "2"
+}
