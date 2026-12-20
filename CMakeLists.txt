@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ecam VERSION 0.1.0 LANGUAGES CXX)
+project(ecam VERSION 0.2.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
@@ -126,6 +126,10 @@ add_custom_target(splash_dir ALL ${ecam_splash_make} VERBATIM)
 add_custom_target(install-splash ${ecam_splash_install}
     COMMAND ${CMAKE_COMMAND} -E echo "Now choose one in System Settings, Colors & Themes, Splash Screen."
     DEPENDS splash_dir VERBATIM)
+
+# The Plasma look that goes with it, optional as well: `install-theme`.
+add_custom_target(install-theme
+    COMMAND ${CMAKE_SOURCE_DIR}/plasma/theme/install.sh VERBATIM)
 
 # For distribution packages.
 install(DIRECTORY ${ecam_package}/ DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma/wallpapers/io.github.kyr4l.ecam)

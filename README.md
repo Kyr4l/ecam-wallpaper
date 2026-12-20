@@ -19,6 +19,8 @@ overview of the system, or one page of it.
 | **The login screen** (the lock screen looks the same) | **The splash screen** |
 | ![A large clock, the gauges, and the login](docs/screenshots/login.png) | ![SELF TEST IN PROGRESS, with a status line below](docs/screenshots/splash.png) |
 
+![The ECAM Glareshield Plasma theme with Dolphin](docs/screenshots/theme.png)
+
 The screenshots of the desktop show ECAM's demo readings.
 
 ## Install on Plasma
@@ -156,6 +158,26 @@ progress bar. The 40 seconds are real: Plasma's systemd service ends any splash
 screen after that time. To remove them, choose another one there, then
 `kpackagetool6 -t Plasma/LookAndFeel -r` with each of the three names.
 
+### Plasma theme
+
+*ECAM Glareshield* dresses the rest of Plasma to go with the wallpaper: the slate grey
+around ECAM's displays, framed keys whose strip lights up cyan for the active
+window and amber for one that wants attention, and ECAM's colours for text and
+focus.
+
+    cmake --build build --target install-theme
+
+Then choose *ECAM Glareshield* in *System Settings*, *Colors & Themes*, *Global Theme*.
+It sets the colours, the Plasma style, the window borders and the splash screen,
+and keeps Breeze's icons and application style. It leaves the wallpaper and the
+desktop's layout alone. For the font of the displays, choose *B612* in *Text &
+Fonts*; it comes with the theme. Everything goes into your home folder.
+
+The *ECAM* splash screens show up under *Global Theme*, too, as Plasma lists every
+splash screen there. Choose them under *Splash Screen* instead.
+
+The theme's files are made by `plasma/theme/make.py` from one table of colours.
+
 ## Install on Android
 
 Needs Android 11 or later on a 64-bit ARM phone. To build: the Android SDK
@@ -189,6 +211,7 @@ storage and network instead.
 - `plasma/lockscreen`: the looks of the lock screen, its setup and its tests.
 - `plasma/sddm`: the login screen, which shares files with the lock screen.
 - `plasma/splash`: the three splash screens, which share files with the lock screen, too.
+- `plasma/theme`: the Glareshield global theme, its Plasma style, window borders, colours and fonts.
 
 ## Develop
 
@@ -199,5 +222,5 @@ storage and network instead.
     cargo run --release --example dump -- caution > caution.svg
     cargo run --release --example dump -- bench 40
 
-The font is B612 Mono, under the SIL Open Font License.
+The fonts are B612 and B612 Mono, under the SIL Open Font License.
 # ecam-wallpaper

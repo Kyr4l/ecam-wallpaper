@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/Theme",
+    "KPlugin": {
+        "Authors": [{ "Name": "Kyr4l" }],
+        "Description": "Slate grey and framed keys that light up, to go with the ECAM wallpaper",
+        "Id": "ecam-glareshield",
+        "License": "GPLv3",
+        "Name": "ECAM Glareshield",
+        "Version": "0.2.0"
+    },
+    "X-Plasma-API": "5.0"
+}
