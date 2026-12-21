@@ -8,6 +8,7 @@ Glareshield: the slate grey around ECAM's displays, framed keys whose strip
 lights up, and ECAM's colours for text, focus and alerts.
 """
 from pathlib import Path
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 
@@ -180,8 +181,9 @@ ICONS = {
 }
 
 
-def button(icon: str) -> str:
-    states = {
+def button_states(icon: str) -> dict:
+    """The fill, border and ink of a button in each state."""
+    return {
         "active": (KEY, DIM, WHITE),
         "hover": (KEY_HOVER, AMBER if icon == "close" else GREY, AMBER if icon == "close" else WHITE),
         "pressed": (TRACK, CYAN, WHITE),
@@ -190,6 +192,10 @@ def button(icon: str) -> str:
         "hover-inactive": (KEY_HOVER, GREY, WHITE),
         "pressed-inactive": (TRACK, CYAN, WHITE),
     }
+
+
+def button(icon: str) -> str:
+    states = button_states(icon)
     parts = []
     for i, (state, (fill, border, ink)) in enumerate(states.items()):
         y = i * 24
@@ -226,6 +232,66 @@ def decoration_files() -> dict:
         f"X-KDE-PluginInfo-Version={VERSION}", "X-KDE-PluginInfo-License=GPLv3", "",
     ])
     return files
+
+
+# --- GTK apps made with libadwaita ----------------------------------------
+
+GTK_COLORS = """\
+/* For GTK apps made with libadwaita. Written by plasma/theme/make.py.
+ *
+ * Plasma writes the colours of its colour scheme into colors.css, but under
+ * names that only the Breeze GTK theme knows. libadwaita ignores GTK themes and
+ * has names of its own, so this maps one to the other, for any colour scheme.
+ */
+:root {
+  --accent-bg-color: @theme_selected_bg_color_breeze; --accent-fg-color: @theme_selected_fg_color_breeze;
+  --accent-color: @theme_view_active_decoration_color_breeze;
+  --destructive-bg-color: mix(@error_color_breeze, @theme_bg_color_breeze, .35); --destructive-fg-color: @theme_fg_color_breeze; --destructive-color: @error_color_breeze;
+  --success-bg-color: mix(@success_color_breeze, @theme_bg_color_breeze, .5); --success-fg-color: @theme_fg_color_breeze; --success-color: @success_color_breeze;
+  --warning-bg-color: @warning_color_breeze; --warning-fg-color: @theme_base_color_breeze; --warning-color: @warning_color_breeze;
+  --error-bg-color: mix(@error_color_breeze, @theme_bg_color_breeze, .35); --error-fg-color: @theme_fg_color_breeze; --error-color: @error_color_breeze;
+  --window-bg-color: @theme_bg_color_breeze; --window-fg-color: @theme_fg_color_breeze;
+  --view-bg-color: @theme_base_color_breeze; --view-fg-color: @theme_text_color_breeze;
+  --headerbar-bg-color: @theme_header_background_breeze; --headerbar-fg-color: @theme_header_foreground_breeze;
+  --headerbar-border-color: @borders_breeze; --headerbar-backdrop-color: @theme_header_background_backdrop_breeze;
+  --sidebar-bg-color: @theme_header_background_breeze; --sidebar-fg-color: @theme_fg_color_breeze; --sidebar-backdrop-color: @theme_bg_color_breeze; --sidebar-border-color: @borders_breeze;
+  --secondary-sidebar-bg-color: @theme_bg_color_breeze; --secondary-sidebar-fg-color: @theme_fg_color_breeze; --secondary-sidebar-backdrop-color: @theme_bg_color_breeze; --secondary-sidebar-border-color: @borders_breeze;
+  --card-bg-color: @theme_header_background_breeze; --card-fg-color: @theme_fg_color_breeze; --card-shade-color: @borders_breeze;
+  --dialog-bg-color: @theme_bg_color_breeze; --dialog-fg-color: @theme_fg_color_breeze;
+  --popover-bg-color: @theme_header_background_breeze; --popover-fg-color: @theme_fg_color_breeze; --popover-shade-color: @borders_breeze;
+  --thumbnail-bg-color: @theme_button_background_normal_breeze; --thumbnail-fg-color: @theme_fg_color_breeze;
+  --active-toggle-bg-color: @theme_selected_bg_color_breeze; --active-toggle-fg-color: @theme_selected_fg_color_breeze;
+}
+"""
+
+
+def gtk_file() -> str:
+    """The colours, and the keys of the window borders for the title bars that
+    these apps draw themselves. All in one file, so that it is easy to remove."""
+    lines = [
+        GTK_COLORS,
+        "/* The keys of the window borders, as these apps draw their own title bar. */",
+        "windowcontrols { border-spacing: 6px; }",
+        "windowcontrols > button { min-width: 28px; min-height: 22px; margin: 0; padding: 0; background: none; box-shadow: none; }",
+        "/* The app's own symbol is still there, but not seen. */",
+        "windowcontrols > button > image { min-width: 28px; min-height: 22px; padding: 0; border-radius: 0; color: transparent; }",
+    ]
+    for icon in ("minimize", "maximize", "restore", "close"):
+        name = "maximize" if icon == "restore" else icon
+        window = "window.maximized" if icon == "restore" else "window"
+        for state, (fill, border, ink) in button_states(icon).items():
+            if state == "deactivated":
+                continue
+            kind, _, inactive = state.partition("-")
+            suffix = {"active": "", "inactive": "", "hover": ":hover", "pressed": ":active"}[kind]
+            window_state = ":backdrop" if inactive or kind == "inactive" else ""
+            picture = quote(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="22" viewBox="0 0 28 22">'
+                f'<g fill="none" stroke="{ink}" stroke-width="1.6" stroke-linecap="square">{ICONS[icon]}</g></svg>')
+            lines.append(
+                f"{window}{window_state} windowcontrols > button.{name}{suffix} > image {{ "
+                f'background: {fill} url("data:image/svg+xml,{picture}") no-repeat center; box-shadow: inset 0 0 0 1px {border}; }}')
+    return "\n".join(lines) + "\n"
 
 
 # --- The global theme -----------------------------------------------------
@@ -287,6 +353,7 @@ def main():
         write(style / name, text)
     for name, text in decoration_files().items():
         write(HERE / "decoration" / name, text)
+    write(HERE / "gtk-4.0" / "ecam.css", gtk_file())
     write(HERE / "global" / "metadata.json", g["metadata"])
     write(HERE / "global" / "contents" / "defaults", g["defaults"])
 

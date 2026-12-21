@@ -173,6 +173,31 @@ and keeps Breeze's icons and application style. It leaves the wallpaper and the
 desktop's layout alone. For the font of the displays, choose *B612* in *Text &
 Fonts*; it comes with the theme. Everything goes into your home folder.
 
+GTK apps follow the colours as well. Those made with libadwaita, which draw their own
+title bar, get them and the framed window keys from `~/.config/gtk-4.0/ecam.css`.
+The colours are those of whatever scheme Plasma is set to; restart an app to see a
+change. Firefox draws its own buttons too: for the keys there, right-click its
+toolbar, choose *Customize Toolbar*, and tick *Title Bar*.
+
+Flatpak apps cannot read that folder until you let them, here Shortwave:
+
+    flatpak override --user --filesystem=xdg-config/gtk-3.0:ro --filesystem=xdg-config/gtk-4.0:ro de.haeckerfelix.Shortwave
+
+Without a name at the end it applies to all your Flatpak apps. GTK 3 apps from Flatpak
+also need the Breeze theme there: `flatpak install flathub org.gtk.Gtk3theme.Breeze`.
+
+To remove it all, choose another global theme and window decoration first. Then delete
+*ECAM Glareshield* on the pages *Global Theme*, *Colors* and *Plasma Style* of *System
+Settings*, wherever it is still listed, and B612 in the font manager. The settings have
+no way to remove window borders and the GTK file:
+
+    rm -r ~/.local/share/aurorae/themes/ECAM-Glareshield
+    sed -i '/ecam\.css/d' ~/.config/gtk-4.0/gtk.css
+    rm ~/.config/gtk-4.0/ecam.css
+
+And to take back the permission of a Flatpak app, here Shortwave, with any others you
+gave it yourself: `flatpak override --user --reset de.haeckerfelix.Shortwave`.
+
 The *ECAM* splash screens show up under *Global Theme*, too, as Plasma lists every
 splash screen there. Choose them under *Splash Screen* instead.
 
