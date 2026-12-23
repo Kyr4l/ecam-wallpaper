@@ -868,15 +868,18 @@ impl Scene {
         (self.scale, self.px, self.dx, self.dy) = before;
 
         if cfg.show_status {
-            let (line, third) = (self.pal.line, body.w / 3.0);
+            let line = self.pal.line;
             self.hline(PAD, w - PAD, h - 92.0, 3.0, line);
+            // The dividers stand where those of three columns above would, so they line up.
+            let third = (body.w - 2.0 * BETWEEN) / 3.0;
+            let divider = |i: usize| PAD + i as f32 * (third + BETWEEN) - BETWEEN / 2.0;
             for (i, what) in [cfg.status1, cfg.status2, cfg.status3].into_iter().enumerate() {
-                let x = PAD + third * i as f32;
                 if i > 0 {
-                    self.vline(x, h - 80.0, h - 18.0, 3.0, line);
+                    self.vline(divider(i), h - 80.0, h - 18.0, 3.0, line);
                 }
-                let (before, after) = (if i > 0 { 14.0 } else { 0.0 }, if i < 2 { 14.0 } else { 0.0 });
-                self.status_slot(what, x + before, x + third - after, h - 40.0, s, cfg);
+                let x0 = if i > 0 { divider(i) + 14.0 } else { PAD };
+                let x1 = if i < 2 { divider(i + 1) - 14.0 } else { w - PAD };
+                self.status_slot(what, x0, x1, h - 40.0, s, cfg);
             }
         }
     }
@@ -1620,6 +1623,43 @@ mod tests {
         let a = p.right.unwrap();
         let (w, h) = (a.w / p.unit - 2.0 * PAD, a.h / p.unit - TITLE - STATUS);
         (place(&sections(None, s), usize::MAX, w, h, s), w, h, p.unit)
+    }
+
+    #[test]
+    fn status_dividers_line_up_with_three_columns() {
+        let mut checked = 0;
+        for (width, height) in SCREENS {
+            let out = scene(&demo::snapshot(Demo::Normal), View { width, height, ..VIEW });
+            // Centres of the upright lines of a colour, with their heights.
+            let upright = |c: Rgba| -> Vec<(f32, f32)> {
+                out.vertices
+                    .windows(4)
+                    .filter(|v| v.iter().all(|p| p.rgba == c))
+                    .filter(|v| v[0].y == v[1].y && v[1].x == v[2].x && v[2].y == v[3].y && v[3].x == v[0].x)
+                    .filter(|v| v[1].x - v[0].x < 8.0 && v[3].y - v[0].y > 40.0 * out.scale)
+                    .map(|v| ((v[0].x + v[1].x) / 2.0, v[3].y - v[0].y))
+                    .collect()
+            };
+            // Bars of cores share the colour, but the lines between columns are the tallest.
+            let dim = upright(out.pal.dim);
+            let tallest = dim.iter().map(|l| l.1).fold(0.0, f32::max);
+            let mut columns: Vec<f32> = dim.into_iter().filter(|l| l.1 > tallest - 1.0).map(|l| l.0).collect();
+            columns.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+            if columns.len() != 2 {
+                continue;
+            }
+            let status: Vec<f32> = upright(out.pal.line)
+                .into_iter()
+                .filter(|l| (l.1 - 62.0 * out.scale).abs() < 1.0)
+                .map(|l| l.0)
+                .collect();
+            assert_eq!(status.len(), 2, "{width}x{height}");
+            for (s, c) in status.iter().zip(&columns) {
+                assert!((s - c).abs() < 1.0, "{width}x{height}: status line at {s}, column line at {c}");
+            }
+            checked += 1;
+        }
+        assert!(checked > 0, "no screen has three columns");
     }
 
     #[test]
